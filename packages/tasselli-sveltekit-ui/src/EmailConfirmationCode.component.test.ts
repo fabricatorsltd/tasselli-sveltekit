@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import EmailCodeHost from '../test/EmailCodeHost.svelte';
@@ -138,6 +138,21 @@ describe('EmailConfirmationCode', () => {
     await user.click(screen.getByRole('button', { name: 'Send a new code' }));
     await waitFor(() => expect(alertText()).toBe('Wait a moment before asking for a new code.'));
     expect(screen.getByRole('button', { name: /^Send a new code \(\d s\)$/ }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('counts to the exact end of a long wait, not to the seconds, which stop at 300', async () => {
+    const limited = () => ({ status: 429, retryAfterSeconds: 300, retryAt: Date.now() + 900_000 });
+    const client = fakeClient({ '/email-confirmation/resend': () => Promise.reject(failure('Authentication.AttemptsExceeded', limited())) });
+    const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: requested().value as never };
+    const user = mount(client, { page });
+    await user.click(screen.getByRole('button', { name: 'Send a new code' }));
+    const seconds = () => Number(/\((\d+) s\)/.exec(screen.getByRole('button', { name: /^Send a new code \(\d+ s\)$/ }).textContent!)![1]);
+    await waitFor(() => expect(seconds()).toBeGreaterThan(890));
+    expect(seconds()).toBeLessThanOrEqual(900);
+    cleanup();
+    // The answer of a form action, after a post without JavaScript.
+    mount(fakeClient(), { page, form: { step: 'request', error: { code: 'Authentication.AttemptsExceeded', ...limited() } } });
+    await waitFor(() => expect(seconds()).toBeGreaterThan(890));
   });
 
   it('reads an already used confirmation as confirmed, and a lost answer as unknown', async () => {

@@ -90,8 +90,10 @@
       outcome = 'unknown';
       failure = { key: 'kit.email_code.unknown' };
     } else if (code === 'Bff.ResendTooSoon' || (error as { status?: unknown })?.status === 429) {
-      const wait = (error as { retryAfterSeconds?: unknown })?.retryAfterSeconds;
-      resendAt = Date.now() + (typeof wait === 'number' && wait > 0 ? wait : 30) * 1000;
+      // The exact end of the wait when the BFF names it: the seconds stop at 300.
+      const { retryAt, retryAfterSeconds: wait } = error as { retryAt?: unknown; retryAfterSeconds?: unknown };
+      now = Date.now();
+      resendAt = typeof retryAt === 'number' && retryAt > now ? retryAt : now + (typeof wait === 'number' && wait > 0 ? wait : 30) * 1000;
       failure = { key: 'kit.email_code.too_soon' };
     } else failure = { error };
   }

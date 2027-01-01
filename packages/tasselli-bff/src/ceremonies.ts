@@ -863,8 +863,8 @@ export interface EmailConfirmationFormResult {
   step: 'request' | 'code';
   /** On success: `EmailConfirmationRequested` for a request, the code entry's answer (`{ confirmed, address }`) for a code. */
   value?: unknown;
-  /** On failure: the Kit's error code, its status and, for a 429, the seconds to wait. */
-  error?: { code: string; status: number; retryAfterSeconds?: number };
+  /** On failure: the Kit's error code, its status and, for a 429, the seconds to wait (at most 300) and `retryAt`, the exact end of the wait in milliseconds since the epoch. */
+  error?: { code: string; status: number; retryAfterSeconds?: number; retryAt?: number };
 }
 
 const formToken = /^[A-Za-z0-9_-]{20,64}$/;
@@ -932,7 +932,7 @@ export function emailConfirmationForm<Product, E extends BffEvent = BffEvent>(
     }
     if (response.ok) return { step, ...(answer.value === undefined ? {} : { value: answer.value }) };
     const code = typeof answer.code === 'string' ? answer.code : 'Bff.Unexpected';
-    return { step, error: { code, status: response.status, ...(typeof answer.retryAfterSeconds === 'number' ? { retryAfterSeconds: answer.retryAfterSeconds } : {}) } };
+    return { step, error: { code, status: response.status, ...(typeof answer.retryAfterSeconds === 'number' ? { retryAfterSeconds: answer.retryAfterSeconds } : {}), ...(typeof answer.retryAt === 'number' ? { retryAt: answer.retryAt } : {}) } };
   }
 
   return { load, actions: { request: (event) => submit(event, 'request'), code: (event) => submit(event, 'code') } };
@@ -2287,7 +2287,7 @@ export function createCeremonies<Product, State = unknown, E extends BffEvent = 
   async function emailRequest(event: E, context: KitContext<Product>, value: CeremonyEntry, path: string): Promise<EmailConfirmationRequested> {
     const now = Date.now();
     const held = context.emailConfirmation;
-    if (held && held.resendAt > now) throw new AppError('Bff.ResendTooSoon', 429, { retryAfterSeconds: Math.max(1, Math.ceil((held.resendAt - now) / 1000)) });
+    if (held && held.resendAt > now) throw new AppError('Bff.ResendTooSoon', 429, { retryAfterSeconds: Math.max(1, Math.ceil((held.resendAt - now) / 1000)), retryAt: held.resendAt });
     const result = await call(event, context, value, path, {});
     const answer = answerOf(value, result);
     if (!isObject(answer) || (answer.mode !== 'link' && answer.mode !== 'code')) invalid();

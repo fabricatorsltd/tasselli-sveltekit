@@ -184,7 +184,7 @@ In Link mode the confirmation page is the [`EmailConfirmation`](ceremonies-ui.md
 | 409 `Authentication.EmailConfirmationUsed` | the backend: confirmed before | read as confirmed |
 | 409 `Bff.ChallengeExpired` | the Kit: no challenge held | `kit.email_code.spent` |
 | 400 `Bff.InvalidInput` | the Kit: not six characters of the format | `kit.email_code.invalid_numeric` or `_alphanumeric` |
-| 429 `Bff.ResendTooSoon` | the Kit: before `resendAt` | `kit.email_code.too_soon`, the wait restarts |
+| 429 `Bff.ResendTooSoon` | the Kit: before `resendAt` | `kit.email_code.too_soon`, the wait runs to the answer's `retryAt` |
 | 409 `Bff.OutcomeUnknown` | the Kit: an earlier send's answer was lost | `kit.email_code.unknown` |
 | 403 `Authentication.SessionRestricted` | the backend: a restricted session | the generic failure text |
 

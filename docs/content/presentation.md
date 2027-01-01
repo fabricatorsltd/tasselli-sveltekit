@@ -176,7 +176,8 @@ await client.operation('/factors/remove', { factorId }, { method: 'DELETE' });
   [can write nothing more](#when-another-person-signs-in-under-the-page).
 - `AppRequestError.retryAt` is the absolute deadline of a refusal: the BFF's `retryAt` when it sends one within a
   day, else now plus `retryAfterSeconds` (capped at 300). A pending session after a 429 on the state read is the
-  `unavailable` state with `error.retryAt`.
+  `unavailable` state with `error.retryAt`. Count a wait down to `retryAt`, as the Kit's screens do: `retryAfterSeconds` stops at
+  300 and says only how long to hold the next request.
 - `operationOutcome(error)` types a failure: `aborted`, `stale`, `unknown` (may have run: send the same call again),
   `rate-limited` (wait for `retryAt`), `password-write-refused` (409 `Authentication.PasswordWriteRefused`, nothing
   written), `conflict` (any other 409, its code unchanged) or `refused`.

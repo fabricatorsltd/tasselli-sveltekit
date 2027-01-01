@@ -4988,6 +4988,7 @@ test('a resend before resendAt answers 429 ResendTooSoon with Retry-After and se
   assert.closeTo(Date.parse(first.body.value.resendAt) - Date.now(), 30_000, 2_000);
   const early = await op(emailConfirmationCodeOperations.resend, {});
   assert.deepEqual([early.status, early.body.code, early.response.headers.get('retry-after')], [429, 'Bff.ResendTooSoon', '30']);
+  assert.strictEqual(early.body.retryAt, Date.parse(first.body.value.resendAt), 'the exact end of the wait');
   await withContext((context) => void (context.emailConfirmation!.resendAt = Date.now() - 1));
   assert.strictEqual((await op(emailConfirmationCodeOperations.resend, {})).status, 200);
   assert.strictEqual((await withContext((context) => context.emailConfirmation))?.challengeId, challenge(2));
@@ -5124,6 +5125,8 @@ test('the forms without JavaScript run the same operations: load hands the token
       headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
       body: new URLSearchParams(fields).toString(),
     }).then((response) => response.json());
+  const early = (await post(forms.actions.request, { csrf: page.csrf, requestId: 'form-request-000000000001' })) as { error: Record<string, unknown> };
+  assert.deepEqual([early.error.code, early.error.status, early.error.retryAt], ['Bff.ResendTooSoon', 429, Date.parse(page.confirmation!.resendAt)], 'the exact end of the wait reaches the page');
   assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: page.requestIds.code, code: 'abc-123' }), { step: 'code', error: { code: 'Authentication.EmailConfirmationWrongCode', status: 400 } });
   assert.deepEqual(await post(forms.actions.code, { csrf: 'x'.repeat(43), requestId: 'form-request-000000000002', code: 'abc-123' }), { step: 'code', error: { code: 'Bff.CsrfRejected', status: 403 } });
   assert.deepEqual(await post(forms.actions.code, { csrf: page.csrf, requestId: 'form-request-000000000003', code: 'abc-123' }, { origin: 'https://evil.example' }), { step: 'code', error: { code: 'Bff.CsrfRejected', status: 403 } });

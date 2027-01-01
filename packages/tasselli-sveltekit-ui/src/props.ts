@@ -570,7 +570,8 @@ export interface EmailCodeFormPage {
 export interface EmailCodeFormResult {
   step: 'request' | 'code';
   value?: unknown;
-  error?: { code: string; status: number; retryAfterSeconds?: number };
+  /** `retryAt` is the exact end of a wait, in milliseconds since the epoch; `retryAfterSeconds` stops at 300. */
+  error?: { code: string; status: number; retryAfterSeconds?: number; retryAt?: number };
 }
 
 /**

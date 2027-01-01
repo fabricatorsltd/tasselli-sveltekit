@@ -36,6 +36,9 @@ older instance first, or update all of them to 0.10.0 and then to this version.
   cannot be confirmed, Enter in the phrase field runs nothing.
 - `@tasselli/sveltekit-ui`: with `loginIdentifier="email"` the password reset of `AuthFlow` no longer asks for a username
   (`kit.auth.reset_text_email`). A product with its own `kit.auth.reset_text` keeps it.
+- `@tasselli/sveltekit-ui`: after a 429 with a wait over five minutes `EmailConfirmationCode` counts to its real end (`retryAt`)
+  instead of offering a new code after 300 seconds. `@tasselli/bff` names that end for `Bff.ResendTooSoon` and in the answer of
+  `emailConfirmationForm` too.
 
 ## 0.10.0 (2026-12-29)
 

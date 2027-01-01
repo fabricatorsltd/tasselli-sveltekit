@@ -408,7 +408,7 @@ Behavior worth knowing:
   409 `Authentication.EmailConfirmationUsed` reads as confirmed. 409 `Bff.OutcomeUnknown` and
   `Bff.ResponseInterrupted` read `kit.email_code.unknown`: the code is not sent again.
 - The resend button waits for the answer's `resendAt`, its label counting down (`kit.email_code.resend_wait`); a 429
-  (`Bff.ResendTooSoon` or the backend's) restarts the wait from `Retry-After` and reads `kit.email_code.too_soon`.
+  (`Bff.ResendTooSoon` or the backend's) restarts the wait, up to its `retryAt`, and reads `kit.email_code.too_soon`.
 - No text says that a mail was sent: the backend answers a request alike whether one went out or not.
 - Without JavaScript both steps are plain forms posting to the page's form actions, with the token and a request id
   from `page`; a resubmitted form repeats its request id: after a success it gets that answer back, after a refusal it runs again

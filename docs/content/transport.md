@@ -573,7 +573,8 @@ A backend error adopts the backend trace id (`X-Tasselli-TraceId`, else the body
 matches the backend logs. `Retry-After` (delta seconds) on a 429 or 503, or on a 401 whose code is
 `Authentication.AttemptsExceeded` (an authentication lockout), becomes `retryAfterSeconds`, capped at 300 for the wait
 the browser shows, and `retryAt`, the exact deadline in milliseconds since the epoch (dropped beyond a day), so a long
-lockout keeps its real end. Any other 401 drops it, and so does an HTTP date or a value that is not a positive whole
+lockout keeps its real end. Show a person the time of `retryAt` when there is one: after the 300 seconds of a longer wait the
+backend still refuses. Use `retryAfterSeconds` for a value without a clock, such as the delay before the next poll. Any other 401 drops it, and so does an HTTP date or a value that is not a positive whole
 number of seconds; the status stays the backend's. Optional `params` (at most 8 short strings or finite numbers) are kept for
 the message; no other member of an error body passes, apart from the two a route declares (below). One is read for the message: a Tasselli 0.35 403
 `Authentication.MfaSetupRequired` with `factorElsewhere: true`, on the envelope's `error` or in the flat body of the
