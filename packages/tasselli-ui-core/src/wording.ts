@@ -88,8 +88,9 @@ const newerMessages = {
 export function newerMessage(t: Translate, key: keyof typeof newerMessages, params?: MessageParams): string {
   const { before, it } = newerMessages[key];
   const shipped: readonly (readonly [string, string])[] = [[kitMessages[before], kitMessages[key]], it];
-  // Without params a placeholder stays as written, so these are the templates.
-  const [older, newer] = [t(before), t(key)];
+  // Each placeholder stands for itself, so these are the templates, from a table and from a function alike.
+  const itself = { time: '{time}', seconds: '{seconds}' };
+  const [older, newer] = [t(before, itself), t(key, itself)];
   const ownWords = shipped.every(([, text]) => text !== newer);
   return ownWords || shipped.some(([first, second]) => first === older && second === newer) ? t(key, params) : t(before, params);
 }

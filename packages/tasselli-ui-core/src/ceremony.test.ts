@@ -145,3 +145,14 @@ test('the words of a product for an older key win over the newer text, whatever 
   const italian = createTranslate(() => kitMessagesIt);
   for (const key of ['kit.auth.reset_text_email', 'kit.error.too_many_attempts_wait', 'kit.email_code.too_soon_wait', 'kit.email_code.resend_wait_long'] as const) assert.equal(newerMessage(italian, key), kitMessagesIt[key]);
 });
+
+test('the words of a product win from a function source too, which writes its values into the text itself', () => {
+  const locked = { code: 'Authentication.AttemptsExceeded', retryAt: Date.now() + 900_000 };
+  // As a Paraglide lookup: every message is a function of its values.
+  const source = (own: Record<string, (values: Record<string, unknown>) => string>) => createTranslate(() => (key, params) => own[key]?.((params ?? {}) as Record<string, unknown>));
+  const newer = (values: Record<string, unknown>) => `Too many attempts. Try again in ${values.time}.`;
+  assert.equal(kitErrorMessage(source({ 'kit.error.too_many_attempts': () => 'Locked.', 'kit.error.too_many_attempts_wait': newer }), locked), 'Locked.');
+  assert.equal(kitErrorMessage(source({ 'kit.error.too_many_attempts_wait': newer }), locked), 'Too many attempts. Try again in 15 minutes.');
+  const resend = source({ 'kit.email_code.resend_wait': (values) => `Again in ${values.seconds} s`, 'kit.email_code.resend_wait_long': (values) => `Send a new code (in ${values.time})` });
+  assert.equal(newerMessage(resend, 'kit.email_code.resend_wait_long', { time: '15 minutes', seconds: 900 }), 'Again in 900 s');
+});
