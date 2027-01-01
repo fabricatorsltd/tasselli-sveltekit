@@ -74,7 +74,8 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
   password. `@tasselli/bff` adds `params.reason` to 409 `Bff.StepUpRequired` with the refusal of the host, and `secondFactorFirst`
   of `/stepup` reads it for a dialog of your own.
 - `@tasselli/sveltekit-ui`: the open inbox of `NotificationBell` counts its padding and border in its width, so it no longer
-  passes the left edge of a narrow screen on a page without a `box-sizing` reset. There it is 34 pixels narrower.
+  passes the left edge of a narrow screen on a page without a `box-sizing` reset. There it is 34 pixels narrower,
+  and its greatest height is 34 pixels less.
 
 ## 0.10.0 (2026-12-29)
 
