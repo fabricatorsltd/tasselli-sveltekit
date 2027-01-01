@@ -287,8 +287,9 @@ export interface AuthFlowProps {
   /** Offer the passkey login. Default true; it shows only where the browser supports WebAuthn. */
   passkeys?: boolean;
   /**
-   * What the host accepts in the login field. With `email` the field is labelled "Email" and a value without `@` is
-   * marked instead of sent, on every screen that asks for a login. Default `username-or-email`.
+   * What the host accepts in the login field. With `email` the field is labelled "Email", the text of the
+   * password reset names the email only, and a value without `@` is marked instead of sent, on every screen that asks
+   * for a login. Default `username-or-email`.
    */
   loginIdentifier?: 'username-or-email' | 'email';
   /**

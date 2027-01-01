@@ -58,6 +58,19 @@ describe('AuthFlow: an ended session', () => {
 describe('AuthFlow: a host that accepts only an email', () => {
   const invalid = () => screen.getByLabelText('Email').getAttribute('aria-invalid');
 
+  it('words the password reset for the login the host accepts, and keeps the words of a product', async () => {
+    const client = fakeClient();
+    const open = (flow: AuthFlowProps, messages?: Record<string, string>) => mount(client, flow, { mode: 'reset-request', config: { messages } });
+    open({ loginIdentifier: 'email' });
+    expect(screen.getByText('Enter your email and we send instructions.')).toBeTruthy();
+    cleanup();
+    open({});
+    expect(screen.getByText('Enter your username or email and we send instructions.')).toBeTruthy();
+    cleanup();
+    open({ loginIdentifier: 'email' }, { 'kit.auth.reset_text': 'Write your work address.' });
+    expect(screen.getByText('Write your work address.')).toBeTruthy();
+  });
+
   it('asks for an email on every screen and does not send a username', async () => {
     const client = fakeClient({ '/password-reset/request': { state: null }, '/login/email-link': { state: null } });
     const user = mount(client, { loginIdentifier: 'email' });

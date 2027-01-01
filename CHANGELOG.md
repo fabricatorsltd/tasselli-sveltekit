@@ -34,6 +34,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-ui`: a `ConfirmDialog` with `confirmable` that the page closes while the person verifies sends nothing
   more, and what arrives late from a closed opening no longer changes the dialog opened again. Once it says that the action
   cannot be confirmed, Enter in the phrase field runs nothing.
+- `@tasselli/sveltekit-ui`: with `loginIdentifier="email"` the password reset of `AuthFlow` no longer asks for a username
+  (`kit.auth.reset_text_email`). A product with its own `kit.auth.reset_text` keeps it.
 
 ## 0.10.0 (2026-12-29)
 

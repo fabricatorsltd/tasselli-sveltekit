@@ -124,6 +124,8 @@
   const title = $derived(titles[screen]);
   const emailOnly = $derived(loginIdentifier === 'email');
   const loginLabel = $derived(ui.t(emailOnly ? 'kit.auth.login_email' : 'kit.auth.login'));
+  // A product that words `reset_text` itself keeps its words where only an email signs in, too.
+  const resetText = $derived(emailOnly ? (ui.lookup('kit.auth.reset_text_email') ?? ui.lookup('kit.auth.reset_text') ?? ui.t('kit.auth.reset_text_email')) : ui.t('kit.auth.reset_text'));
   const labels = $derived<Record<string, string>>({ totp: ui.t('kit.auth.method_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.auth.method_recovery'), deviceKeyApproval: ui.t('kit.auth.method_approval') });
   const errorText = $derived.by(() => {
     if (spent) return ui.t('kit.auth.reset_refused');
@@ -693,7 +695,7 @@
     </div>
   {:else if screen === 'reset-request'}
     <form class="kit-auth__form" method="POST" onsubmit={requestReset}>
-      <p class="kit-auth__text">{ui.t('kit.auth.reset_text')}</p>
+      <p class="kit-auth__text">{resetText}</p>
       <Field label={loginLabel} inputmode={emailOnly ? 'email' : undefined} name="{id}-login" bind:value={login} autocomplete="username" maxlength={254} error={required('login')} aria-describedby={cause('login')} oninput={() => edited('login')} />
       <Button type="submit" disabled={!mounted} tone="primary" aria-disabled={locked}>{ui.t('kit.auth.send_reset')}</Button>
     </form>

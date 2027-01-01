@@ -155,6 +155,7 @@
   "kit.auth.request_new_link": "Invia un nuovo link",
   "kit.auth.back_to_login": "Torna all'accesso",
   "kit.auth.reset_text": "Inserisci il nome utente o l'email e ti invieremo le istruzioni.",
+  "kit.auth.reset_text_email": "Inserisci la tua email e ti invieremo le istruzioni.",
   "kit.auth.send_reset": "Invia le istruzioni",
   "kit.auth.reset_sent": "Se esiste un account corrispondente, ti abbiamo inviato le istruzioni.",
   "kit.auth.new_password": "Nuova password",

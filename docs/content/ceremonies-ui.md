@@ -217,7 +217,7 @@ History API call; the call keeps `history.state`, so the router's data stays int
 | `providers`, `providerLabel` | none, the id | The providers to offer. |
 | `providerPath(provider)` | `/oidc/<id>/begin` | The ceremony operation that begins a provider's login: the product's `oidcBegin` entry. |
 | `passkeys`, `emailLink`, `passwordReset` | `true` | Switch a way off. |
-| `loginIdentifier` | `username-or-email` | What the host accepts in the login field, on the sign-in, email link and password reset screens. With `email` the field is labelled "Email", and a value without `@` is marked in the form and not sent. Set it when the host finds an account by its address only: it answers a reset for a username as it answers any other, and no message goes out. |
+| `loginIdentifier` | `username-or-email` | What the host accepts in the login field, on the sign-in, email link and password reset screens. With `email` the field is labelled "Email", the password reset asks for the email only, and a value without `@` is marked in the form and not sent. Set it when the host finds an account by its address only: it answers a reset for a username as it answers any other, and no message goes out. |
 | `passkeyByLogin` | `false` | With the login field filled, the passkey button runs `/login/passkey/identifier` with `{ login }` and then its `/complete`: options listing that person's passkeys (the BFF's `passkeyIdentifierLogin`), so a passkey the browser cannot offer by itself signs in. With the field empty it stays discoverable. |
 | `passkeyAutofill` | `false` | From 0.4.5. Offers the person's passkeys in the autofill of the login field (conditional mediation), where the browser can. The request ends when the person signs in another way. Every visible sign-in page begins a passkey login (`/login/passkey`), which stores a challenge, when it loads, after a step that failed (a wrong password) and when the challenge expires: limit anonymous requests before you turn it on. These begins count toward Tasselli's `PasskeyLoginNetworkLimit` (30 a minute per client network), which the passkey button needs too: raise it for people who share a network address. One browser holds one challenge, so with two sign-in tabs the pick in the older one is refused once as expired. |
 | `headingLevel` | `1` | The level of the heading. |
@@ -945,6 +945,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.auth.request_new_link` | Send a new link | `AuthFlow` |
 | `kit.auth.back_to_login` | Back to sign in | `AuthFlow` |
 | `kit.auth.reset_text` | Enter your username or email and we send instructions. | `AuthFlow` |
+| `kit.auth.reset_text_email` | Enter your email and we send instructions. | `AuthFlow` with `loginIdentifier="email"`. A product that words only `kit.auth.reset_text` keeps its words here |
 | `kit.auth.send_reset` | Send instructions | `AuthFlow` |
 | `kit.auth.reset_sent` | If an account matches, instructions are on their way. | `AuthFlow` |
 | `kit.auth.new_password` | New password | `AuthFlow` |
