@@ -12,6 +12,7 @@ export interface Notifications extends core.Notifications<RequestEvent> {}
 
 /**
  * The inbox routes for one `createBff`. Throws `TypeError` at creation without a `scope` callback, for an invalid
- * `upstream` or allowlisted origin, and when the BFF's routes do not include `notificationRoutes(upstream)`.
+ * `upstream` or allowlisted origin, and when the BFF's routes do not include `notificationRoutes(upstream)`; without the
+ * removal among them only `remove` is off.
  */
 export const createNotifications: <Product, State = unknown>(bff: Bff<Product, State>, options: NotificationsOptions<Product>) => Notifications = core.createNotifications;

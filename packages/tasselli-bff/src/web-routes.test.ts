@@ -93,7 +93,7 @@ test('the other lists name the paths the clients call', async () => {
   const routes = everyList(bff);
   const listed = paths(routes);
   assert.includeMembers(listed, [
-    'GET /api/notifications', 'POST /api/notifications/{id}/read', 'PUT /api/notifications/preferences/digest', 'PUT /api/notifications/preferences/{type}', 'GET /api/notifications/stream',
+    'GET /api/notifications', 'POST /api/notifications/{id}/read', 'POST /api/notifications/{id}/remove', 'PUT /api/notifications/preferences/digest', 'PUT /api/notifications/preferences/{type}', 'GET /api/notifications/stream',
     'GET /api/presence/{type}/{id}', 'POST /api/presence/{type}/{id}/beat', 'POST /api/search', 'POST /api/usage/events', 'GET /api/usage/settings', 'POST /api/usage/settings',
     'PATCH /api/webhooks/subscriptions/{id}', 'POST /api/webhooks/subscriptions/{id}/recover-across-url-change', 'DELETE /api/webhooks/subscriptions/{id}/secrets/{secretId}',
     'GET /api/workflows/kinds', 'GET /api/workflows/{id}', 'DELETE /api/workflows/{id}/draft', 'GET /api/workflows/{id}/versions/{number}',

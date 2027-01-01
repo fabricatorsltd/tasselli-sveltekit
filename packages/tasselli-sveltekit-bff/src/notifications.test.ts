@@ -128,6 +128,29 @@ test('the unread count, the scope list and the preferences are re-shaped and che
   assert.deepEqual(read.body.digest, { enabled: true, hour: 8, weekday: 1 });
 });
 
+test('push is in the preferences only for a type whose answer has it, and only as on or off', async () => {
+  const answerWith = (...channels: Array<Record<string, unknown>>) =>
+    tasselliSuccessResponse({ digest: { enabled: true, hour: 8, weekday: 1 }, types: channels.map((value, index) => ({ type: `app.type${index}`, category: null, mandatory: false, channels: value })) });
+  const wrong = ['daily', 'On', true, null, 1];
+  const { bff, notifications } = setup({
+    'GET /notifications/preferences?scope=company%3A42': [
+      answerWith({ inApp: 'on', mail: 'off', push: 'on' }, { inApp: 'on', mail: 'off', push: 'off' }, { inApp: 'on', mail: 'off' }),
+      ...wrong.map((push) => answerWith({ inApp: 'on', mail: 'off', push })),
+    ],
+  });
+  const who = await browser(bff);
+  const read = async () => answer(await notifications.preferences(get(who, '/notifications/preferences') as never));
+  assert.deepEqual((await read()).body.types.map((type: { channels: unknown }) => type.channels), [
+    { inApp: 'on', mail: 'off', push: 'on' },
+    { inApp: 'on', mail: 'off', push: 'off' },
+    { inApp: 'on', mail: 'off' },
+  ]);
+  for (const value of wrong) {
+    const seen = await read();
+    assert.deepEqual([seen.status, seen.body.code], [502, 'Bff.InvalidBackendResponse'], String(value));
+  }
+});
+
 test('a HEAD on a read route runs as its GET; a HEAD on a write route is refused', async () => {
   const { bff, notifications, fake } = setup({ 'GET /notifications/unread?scope=company%3A42': [tasselliSuccessResponse({ unread: 1, capped: false })] });
   const who = await browser(bff);
@@ -213,8 +236,9 @@ test('writes need the Origin and the CSRF token, carry the backend CSRF header a
   const keep = (request: Request) => request.text().then((body) => (bodies.push([request.headers.get('x-session-csrf'), JSON.parse(body)]), new Response(null, { status: 204 })));
   const { bff, notifications, fake } = setup({
     [`POST /notifications/${id}/read?scope=company%3A42`]: [keep],
+    [`POST /notifications/${id}/remove?scope=company%3A42`]: [keep],
     'POST /notifications/read-all?scope=company%3A42': [keep],
-    'PUT /notifications/preferences/helpdesk.ticket.assigned?scope=company%3A42': [keep],
+    'PUT /notifications/preferences/helpdesk.ticket.assigned?scope=company%3A42': [keep, keep],
     'PUT /notifications/preferences/digest?scope=company%3A42': [keep],
   });
   const who = await browser(bff);
@@ -225,13 +249,19 @@ test('writes need the Origin and the CSRF token, carry the backend CSRF header a
 
   const read = await notifications.read(send(who, 'POST', `/notifications/${id}/read`, undefined, { params: { id } }) as never);
   assert.deepEqual([read.status, read.headers.get('cache-control')], [204, 'private, no-store']);
+  assert.strictEqual((await answer(await notifications.remove(send({ ...who, csrf: 'x'.repeat(43) }, 'POST', `/notifications/${id}/remove`, {}, { params: { id } }) as never))).body.code, 'Bff.CsrfRejected');
+  const removed = await notifications.remove(send(who, 'POST', `/notifications/${id}/remove`, {}, { params: { id } }) as never);
+  assert.deepEqual([removed.status, removed.headers.get('cache-control')], [204, 'private, no-store']);
   assert.strictEqual((await notifications.readAll(send(who, 'POST', '/notifications/read-all', {}) as never)).status, 204);
   assert.strictEqual((await notifications.setPreference(send(who, 'PUT', '/notifications/preferences/helpdesk.ticket.assigned', { setting: 'off', channel: 'mail' }, { params: { type: 'helpdesk.ticket.assigned' } }) as never)).status, 204);
+  assert.strictEqual((await notifications.setPreference(send(who, 'PUT', '/notifications/preferences/helpdesk.ticket.assigned', { channel: 'push', setting: 'off' }, { params: { type: 'helpdesk.ticket.assigned' } }) as never)).status, 204);
   assert.strictEqual((await notifications.setDigest(send(who, 'PUT', '/notifications/preferences/digest', { enabled: false, hour: 23, weekday: 7 }) as never)).status, 204);
   assert.deepEqual(bodies, [
     ['csrf-1', {}],
     ['csrf-1', {}],
+    ['csrf-1', {}],
     ['csrf-1', { channel: 'mail', setting: 'off' }],
+    ['csrf-1', { channel: 'push', setting: 'off' }],
     ['csrf-1', { enabled: false, hour: 23, weekday: 7 }],
   ]);
 });
@@ -242,6 +272,8 @@ test('malformed ids, types, bodies and queries are refused before the backend', 
   const cases: Array<[string, Response | Promise<Response>, number, string]> = [
     ['upper-case id', notifications.read(send(who, 'POST', '/x', {}, { params: { id: id.toUpperCase() } }) as never), 404, 'Bff.RouteRejected'],
     ['short id', notifications.read(send(who, 'POST', '/x', {}, { params: { id: '1' } }) as never), 404, 'Bff.RouteRejected'],
+    ['upper-case id to remove', notifications.remove(send(who, 'POST', '/x', {}, { params: { id: id.toUpperCase() } }) as never), 404, 'Bff.RouteRejected'],
+    ['a member on remove', notifications.remove(send(who, 'POST', '/x', { all: true }, { params: { id } }) as never), 400, 'Bff.InvalidInput'],
     ['one-segment type', notifications.setPreference(send(who, 'PUT', '/x', { channel: 'mail', setting: 'off' }, { params: { type: 'digest' } }) as never), 404, 'Bff.RouteRejected'],
     ['upper-case type', notifications.setPreference(send(who, 'PUT', '/x', { channel: 'mail', setting: 'off' }, { params: { type: 'Help.desk' } }) as never), 404, 'Bff.RouteRejected'],
     ['a member on read-all', notifications.readAll(send(who, 'POST', '/x', { all: true }) as never), 400, 'Bff.InvalidInput'],
@@ -260,6 +292,7 @@ test('malformed ids, types, bodies and queries are refused before the backend', 
     ['two cursors', notifications.list(get(who, '/notifications?after=a&after=b') as never), 400, 'Bff.InvalidInput'],
     ['cursor with a slash', notifications.list(get(who, '/notifications?after=a/b') as never), 400, 'Bff.InvalidInput'],
     ['POST to a read route', notifications.list(send(who, 'POST', '/notifications', {}) as never), 404, 'Bff.RouteRejected'],
+    ['GET to remove', notifications.remove(get(who, '/x', { params: { id } }) as never), 404, 'Bff.RouteRejected'],
     ['GET to a write route', notifications.readAll(get(who, '/notifications/read-all') as never), 404, 'Bff.RouteRejected'],
   ];
   for (const [name, pending, status, code] of cases) {
@@ -273,6 +306,7 @@ test('a browser without a session gets 401 before any backend call; backend refu
   const { bff, notifications, fake } = setup({
     'GET /notifications/unread?scope=company%3A42': [tasselliErrorResponse('Notifications.NotFound', { status: 404 })],
     'PUT /notifications/preferences/helpdesk.ticket.assigned?scope=company%3A42': [tasselliErrorResponse('Notifications.Mandatory', { status: 409 })],
+    [`POST /notifications/${id}/remove?scope=company%3A42`]: [tasselliErrorResponse('Notifications.Mandatory', { status: 409 })],
   });
   const anonymous = await browser(bff, (context) => void (context.cookies = {}));
   assert.deepEqual((await answer(await notifications.unread(get(anonymous, '/notifications/unread') as never))).body.code, 'Bff.SignInRequired');
@@ -282,6 +316,8 @@ test('a browser without a session gets 401 before any backend call; backend refu
   assert.deepEqual([missing.status, missing.body.code, missing.body.source], [404, 'Notifications.NotFound', 'backend']);
   const mandatory = await answer(await notifications.setPreference(send(who, 'PUT', '/x', { channel: 'mail', setting: 'off' }, { params: { type: 'helpdesk.ticket.assigned' } }) as never));
   assert.deepEqual([mandatory.status, mandatory.body.code], [409, 'Notifications.Mandatory']);
+  const unread = await answer(await notifications.remove(send(who, 'POST', '/x', {}, { params: { id } }) as never));
+  assert.deepEqual([unread.status, unread.body.code, unread.body.source], [409, 'Notifications.Mandatory', 'backend']);
 });
 
 // Leaves the access credential of the stored session `leftMs`, as the minutes that pass do.
@@ -329,6 +365,23 @@ test('once the access policy refused the place, a later page of the inbox is the
   await age(bff, who, -1_000);
   assert.strictEqual((await notifications.list(get(who, '/notifications?after=YWJj') as never)).status, 200);
   assert.include(calledPaths(fake.calls), '/auth/session/browser/refresh');
+});
+
+test('a product whose own routes lack the removal still starts: remove answers 404 and reaches no backend, not even to renew', async () => {
+  const fake = fakeSend(() => assert.fail('no backend call'));
+  const bff = createBff<{ scope?: string }>({
+    config,
+    store: memoryContextStore(),
+    send: fake.send,
+    routes: notificationRoutes().filter((route) => !route.path.source.includes('remove')),
+    product: { initial: () => ({}), validate: (value) => value as { scope?: string } },
+  });
+  const notifications = createNotifications(bff, { scope: () => assert.fail('no scope asked') });
+  const who = await browser(bff);
+  await age(bff, who, -1_000);
+  const seen = await answer(await notifications.remove(send(who, 'POST', '/x', {}, { params: { id } }) as never));
+  assert.deepEqual([seen.status, seen.body.code], [404, 'Bff.RouteRejected']);
+  assert.strictEqual(fake.calls.length, 0);
 });
 
 test('createNotifications checks its options and that the BFF accepts its upstream routes', () => {

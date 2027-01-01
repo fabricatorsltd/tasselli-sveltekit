@@ -45,11 +45,12 @@ export interface NotificationPage {
 }
 
 export type NotificationSetting = 'on' | 'off' | 'immediate' | 'daily' | 'weekly';
-export type NotificationChannel = 'inApp' | 'mail';
+export type NotificationChannel = 'inApp' | 'mail' | 'push';
 
 export interface NotificationPreferences {
   digest: { enabled: boolean; hour: number; weekday: number };
-  types: Array<{ type: string; category: string | null; mandatory: boolean; channels: { inApp: NotificationSetting; mail: NotificationSetting } }>;
+  /** `push` is there only for a type that allows it, from the Tasselli release after 0.40.0. */
+  types: Array<{ type: string; category: string | null; mandatory: boolean; channels: { inApp: NotificationSetting; mail: NotificationSetting; push?: 'on' | 'off' } }>;
 }
 
 export interface NotificationsOptions<Product, E extends BffEvent = BffEvent> {
@@ -94,6 +95,11 @@ export interface Notifications<E extends BffEvent = BffEvent> {
   preferences: BffHandler<E>;
   /** POST, route parameter `id`: 204. */
   read: BffHandler<E>;
+  /**
+   * POST, route parameter `id`: 204, the notification is out of the person's inbox for good. Needs the Tasselli release
+   * after 0.40.0. A BFF whose routes lack it answers 404 `Bff.RouteRejected` without a backend call.
+   */
+  remove: BffHandler<E>;
   /** POST: 204. */
   readAll: BffHandler<E>;
   /** PUT `{ channel, setting }`, route parameter `type`: 204. */
@@ -122,7 +128,7 @@ const localePattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const tones = new Set(['info', 'success', 'warning', 'error']);
 const settings = new Set<string>(['on', 'off', 'immediate', 'daily', 'weekly']);
-const channels = new Set<string>(['inApp', 'mail']);
+const channels = new Set<string>(['inApp', 'mail', 'push']);
 const bodyLimit = 8 * 1024;
 const noStore = { 'content-type': 'application/json', 'cache-control': 'private, no-store' };
 
@@ -148,7 +154,8 @@ function text(value: unknown, max: number): string {
 
 /**
  * The upstream routes of the inbox under `upstream` (default `/notifications`). Pass them in `createBff({ routes })`:
- * `createNotifications` refuses a BFF whose transport would not accept them.
+ * `createNotifications` refuses a BFF whose transport would not accept them, except for the removal, which came later: a
+ * product with a list of its own starts without it, and `remove` answers 404.
  */
 export function notificationRoutes(upstream = '/notifications'): RouteMatcher[] {
   checkUpstream(upstream);
@@ -161,6 +168,7 @@ export function notificationRoutes(upstream = '/notifications'): RouteMatcher[] 
     { method: 'GET', path: new RegExp(`^${base}/scopes$`) },
     { method: 'GET', path: new RegExp(`^${base}/preferences$`), query: scoped },
     { method: 'POST', path: new RegExp(`^${base}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/read$`), query: scoped },
+    { method: 'POST', path: new RegExp(`^${base}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/remove$`), query: scoped },
     { method: 'POST', path: new RegExp(`^${base}/read-all$`), query: scoped },
     { method: 'PUT', path: new RegExp(`^${base}/preferences/(?:digest|[a-z0-9][a-z0-9._-]{2,159})$`), query: scoped },
   ];
@@ -269,6 +277,11 @@ function setting(value: unknown): NotificationSetting {
   return value as NotificationSetting;
 }
 
+function pushSetting(value: unknown): 'on' | 'off' {
+  if (value !== 'on' && value !== 'off') invalid();
+  return value;
+}
+
 function preferenceList(data: unknown): NotificationPreferences {
   const value = envelopeValue(data);
   if (!isObject(value) || !isObject(value.digest) || !Array.isArray(value.types) || value.types.length > 1000) invalid();
@@ -280,14 +293,16 @@ function preferenceList(data: unknown): NotificationPreferences {
       if (!isObject(entry) || typeof entry.type !== 'string' || !typePattern.test(entry.type) || typeof entry.mandatory !== 'boolean' || !isObject(entry.channels)) invalid();
       const category = entry.category;
       if (category !== null && (typeof category !== 'string' || !categoryPattern.test(category))) invalid();
-      return { type: entry.type, category, mandatory: entry.mandatory, channels: { inApp: setting(entry.channels.inApp), mail: setting(entry.channels.mail) } };
+      const { inApp, mail, push } = entry.channels;
+      return { type: entry.type, category, mandatory: entry.mandatory, channels: { inApp: setting(inApp), mail: setting(mail), ...(push === undefined ? {} : { push: pushSetting(push) }) } };
     }),
   };
 }
 
 /**
  * The inbox routes for one `createBff`. Throws `TypeError` at creation without a `scope` callback, for an invalid
- * `upstream` or allowlisted origin, and when the BFF's routes do not include `notificationRoutes(upstream)`.
+ * `upstream` or allowlisted origin, and when the BFF's routes do not include `notificationRoutes(upstream)`; without the
+ * removal among them only `remove` is off.
  */
 export function createNotifications<Product, State = unknown, E extends BffEvent = BffEvent>(bff: Bff<Product, State, E>, options: NotificationsOptions<Product, E>): Notifications<E> {
   const internals = bffInternals.get(bff);
@@ -309,11 +324,15 @@ export function createNotifications<Product, State = unknown, E extends BffEvent
     ['PUT', `${upstream}/preferences/digest`, '?scope=a'],
     ['PUT', `${upstream}/preferences/app.item`, '?scope=a'],
   ];
+  const accepts = (method: RouteMatcher['method'], path: string, query: string) =>
+    internals.routes.some((route) => route.method === method && route.path.test(path) && (query === '' || route.query?.test(query) === true));
   for (const [method, path, query] of samples) {
-    if (!internals.routes.some((route) => route.method === method && route.path.test(path) && (query === '' || route.query?.test(query) === true))) {
+    if (!accepts(method, path, query)) {
       throw new TypeError(`The BFF does not accept ${method} ${path}: add notificationRoutes(${JSON.stringify(upstream)}) to the routes of createBff.`);
     }
   }
+  // A list of routes from before the removal still starts: `remove` is off then.
+  const removable = accepts('POST', `${upstream}/00000000-0000-0000-0000-000000000000/remove`, '?scope=a');
   const { session, layer } = bff;
   const strategy = session.strategy;
 
@@ -405,6 +424,12 @@ export function createNotifications<Product, State = unknown, E extends BffEvent
       if (typeof id !== 'string' || !guidPattern.test(id)) rejected();
       exactMembers((await readBody(event.request)) ?? {}, []);
       return write(event, context, `${upstream}/${id}/read`, 'POST', {});
+    }),
+    remove: route('POST', 'removal', async (event, context) => {
+      const id = event.params.id;
+      if (!removable || typeof id !== 'string' || !guidPattern.test(id)) rejected();
+      exactMembers((await readBody(event.request)) ?? {}, []);
+      return write(event, context, `${upstream}/${id}/remove`, 'POST', {});
     }),
     readAll: route('POST', 'mark all read', async (event, context) => {
       exactMembers((await readBody(event.request)) ?? {}, []);

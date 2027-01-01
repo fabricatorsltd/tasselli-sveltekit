@@ -342,6 +342,7 @@ export const notificationWebRoutes = <E extends BffEvent = BffEvent>(notificatio
     ['GET', '/scopes', notifications.scopes],
     ['POST', '/read-all', notifications.readAll],
     ['POST', '/{id}/read', notifications.read],
+    ['POST', '/{id}/remove', notifications.remove],
     ['GET', '/preferences', notifications.preferences],
     ['PUT', '/preferences/digest', notifications.setDigest],
     ['PUT', '/preferences/{type}', notifications.setPreference],

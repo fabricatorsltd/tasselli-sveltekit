@@ -237,7 +237,7 @@ when another process changes the session.
 ## `/notifications` (Workers-safe) and `/unsubscribe-worker` (Workers-only)
 
 - `createNotifications(bff, { scope, links, stream })`: one route handler per inbox route of Tasselli 0.32's
-  `MapTasselliNotifications` (`list`, `unread`, `scopes`, `read`, `readAll`, `preferences`, `setPreference`,
+  `MapTasselliNotifications` (`list`, `unread`, `scopes`, `read`, `remove`, `readAll`, `preferences`, `setPreference`,
   `setDigest`), through the sealed session. `scope(event, context)` names the scope of each request (null answers
   404), writes need the CSRF token and a link that is neither a local path nor on an allowlisted https origin reaches
   the browser as null. Pass `notificationRoutes()` in `createBff({ routes })`. `stream: { enabled: true }` adds

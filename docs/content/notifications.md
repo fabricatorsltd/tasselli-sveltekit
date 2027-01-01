@@ -43,6 +43,8 @@ export const GET = notifications.scopes;
 export const POST = notifications.readAll;
 // src/routes/api/notifications/[id]/read/+server.ts
 export const POST = notifications.read;
+// src/routes/api/notifications/[id]/remove/+server.ts
+export const POST = notifications.remove;
 // src/routes/api/notifications/preferences/+server.ts
 export const GET = notifications.preferences;
 // src/routes/api/notifications/preferences/digest/+server.ts
@@ -56,7 +58,9 @@ SvelteKit matches the static `preferences/digest` before `preferences/[type]`; a
 
 `createNotifications` throws `TypeError` when it is called without a `scope` callback, with an `upstream` that is not
 a safe backend path, with an allowlisted origin that is not a bare `https` origin, or with a BFF whose routes do not
-include `notificationRoutes(upstream)`. `upstream` (default `/notifications`) is the prefix the backend passed to
+include `notificationRoutes(upstream)`. Only the removal may be missing: a product that passes a list of its own, written
+before `remove` existed, starts as before, and `remove` answers 404 `Bff.RouteRejected` with no backend call until the
+list has `POST /notifications/{id}/remove`. `upstream` (default `/notifications`) is the prefix the backend passed to
 `MapTasselliNotifications`; give the same value to `notificationRoutes`.
 
 ## Routes
@@ -66,16 +70,22 @@ include `notificationRoutes(upstream)`. `upstream` (default `/notifications`) is
 | `list` | GET | `?after=&limit=` (limit 1 to 50, default 20 at the backend) | 200 `{ items, unread, unreadCapped, nextAfter }` |
 | `unread` | GET | | 200 `{ unread, capped }`, at most 999 |
 | `scopes` | GET | | 200 `{ scopes: [{ scope, label }] }`, the scopes the person may select |
-| `preferences` | GET | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail } }] }` |
+| `preferences` | GET | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail, push? } }] }` |
 | `read` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204 |
+| `remove` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204, also when it was removed before. Needs the Tasselli release after 0.40.0 |
 | `readAll` | POST | body `{}` or none | 204 |
 | `setPreference` | PUT | route parameter `type`, body `{ channel, setting }` | 204 |
 | `setDigest` | PUT | body `{ enabled, hour, weekday }` | 204 |
 
 An item is `{ id, type, tone, title, text, link, locale, createdAt, read }`: `tone` is `info`, `success`, `warning`
-or `error`, `createdAt` is the ISO 8601 text the backend wrote, and `link` is checked (below). `channel` is `inApp` or
-`mail`; `setting` is `on` or `off` for in-app and `immediate`, `daily`, `weekly` or `off` for mail; `hour` is 0 to 23
+or `error`, `createdAt` is the ISO 8601 text the backend wrote, and `link` is checked (below). `channel` is `inApp`,
+`mail` or `push`; `setting` is `on` or `off` for in-app and push, and `immediate`, `daily`, `weekly` or `off` for mail; `hour` is 0 to 23
 and `weekday` 1 (Monday) to 7 (Sunday). `nextAfter` is the opaque `after` of the next page, null on the last.
+
+`remove` takes one notification out of the inbox of the person for good, and counts as reading it. A mandatory one that
+was not read yet answers 409 `Notifications.Mandatory`. `channels.push` is there only for a type that allows push. Both need
+the Tasselli release after 0.40.0: an older host answers 404 to the removal and never sends `push`, and every other route
+works as before.
 
 Every answer carries `Cache-Control: private, no-store`. Each handler checks its method and answers 404
 `Bff.RouteRejected` for another one; the read handlers also take a HEAD, which SvelteKit hands to the GET export.
@@ -109,7 +119,7 @@ scope: (event, context) => {
 ```
 
 The backend checks every read again through the product's `IInboxAccess`: a scope without a reader answers 404
-`Notifications.NotFound`, a write on a mandatory type 409 `Notifications.Mandatory`, and a setting the channel does not
+`Notifications.NotFound`, a write on a mandatory type, or the removal of a mandatory notification that was not read, 409 `Notifications.Mandatory`, and a setting the channel does not
 accept 400 `Notifications.InvalidSetting`. These pass to the browser with their code and `source: "backend"`.
 
 Answers are checked field by field: an id, type, tone, locale, instant, count or setting outside its shape, a title

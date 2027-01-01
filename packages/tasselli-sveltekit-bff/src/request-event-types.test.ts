@@ -126,7 +126,7 @@ export async function product(store: ContextStore, event: RequestEvent, load: Se
   const workflows = createWorkflows(bff, { scope: (input, context) => (input.platform?.env ? context.product.team : null) });
   createWorkflows<Product, State>(bff, { scope: (_input: RequestEvent, context) => context.product.team });
   const handlers: RequestHandler[] = [
-    notifications.list, notifications.stream, presence.read, presence.beat, presence.leave, presence.stream,
+    notifications.list, notifications.remove, notifications.stream, presence.read, presence.beat, presence.leave, presence.stream,
     search.search, search.events, search.settings, webhooks.list, webhooks.create, webhooks.redeliver,
     workflows.kinds, workflows.list, workflows.publish,
   ];
