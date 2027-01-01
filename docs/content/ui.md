@@ -196,6 +196,7 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-color-warning-surface` | `#fffbeb` | `#33270a` | Warning notice background |
 | `--kit-color-error` | `#991b1b` | `#fecaca` | Error notice and field error text, invalid borders |
 | `--kit-color-error-surface` | `#fef2f2` | `#3b1212` | Error notice background |
+| `--kit-color-scheme` | `light` | `dark` | The scheme of what the browser draws inside a date field: its icon and its calendar. Set it to `dark` where you give the Kit dark surfaces by other means |
 | `--kit-font-family` | `var(--font-sans, system-ui, sans-serif)` | same | Every component; reads the accessibility `--font-sans` |
 | `--kit-font-mono` | `ui-monospace, monospace` | same | Error codes |
 | `--kit-font-size` | `1rem` | same | Body size |
@@ -435,7 +436,7 @@ const stepUp: StepUpHandler = async ({ error }) => (await openStepUpDialog()) ==
 
 ## Field
 
-A labelled text input.
+A labelled text or date input.
 
 ```svelte
 <Field label="Email" name="email" type="email" bind:value={email} hint="We send the receipt here." error={emailError} required autocomplete="email" />
@@ -461,7 +462,13 @@ A native `<select>`: the platform supplies the keyboard behavior, the picker and
 Props: `options` (`{ value, label, disabled? }`), `label`, `name`, `value` (bindable), `hideLabel` (the real label stays,
 visually hidden), `placeholder` (`true` for the catalog text, or a string: a first, empty, disabled option), `hint`,
 `error`, `size="small"`, `fill`, `disabled`, `required`, `onchange(value)`, `class`. The error region behaves as
+<Field label="Start" name="start" type="date" bind:value={start} min="2026-01-01" />
 `Field`'s.
+
+With `type="date"` the browser draws the field and its calendar in the format and language of the person, and `value` is always an
+ISO 8601 date such as `2026-03-31`: no time and no time zone. It is empty while the date is missing or incomplete, so
+`onchange` with an empty value is no error yet. `min` and `max` take the same form; the browser checks them only when it submits
+the form itself, and a person can type a date outside them, so check the value too.
 
 ## DataTable
 

@@ -57,7 +57,8 @@ export interface DialogApi {
 export interface FieldProps extends Omit<HTMLInputAttributes, 'value' | 'class' | 'children' | 'id' | 'name' | 'type'> {
   label: string;
   name: string;
-  type?: 'text' | 'email' | 'password' | 'tel' | 'url' | 'search' | 'number';
+  type?: 'text' | 'email' | 'password' | 'tel' | 'url' | 'search' | 'number' | 'date';
+  /** The text of the input. With `type="date"` an ISO 8601 date, `2026-03-31`, whatever format the browser shows; empty while the date is missing or incomplete. */
   value?: string;
   hint?: string;
   /** The message of a failed validation. It is announced politely when it appears and marks the input invalid. */

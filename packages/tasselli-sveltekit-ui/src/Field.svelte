@@ -50,6 +50,10 @@
     color: inherit;
     font: inherit;
   }
+  /* The browser draws the parts of a date and its calendar: they follow the scheme of the surface behind them. */
+  .kit-field__input[type='date'] {
+    color-scheme: var(--kit-color-scheme);
+  }
   .kit-field__input:focus-visible {
     outline: var(--kit-focus-width) solid var(--kit-color-focus);
     outline-offset: var(--kit-focus-offset);

@@ -31,6 +31,7 @@
   --kit-color-warning-surface: #fffbeb;
   --kit-color-error: #991b1b;
   --kit-color-error-surface: #fef2f2;
+  --kit-color-scheme: light;
 
   --kit-font-family: var(--font-sans, system-ui, sans-serif);
   --kit-font-mono: ui-monospace, monospace;
@@ -87,6 +88,7 @@
     --kit-color-warning-surface: #33270a;
     --kit-color-error: #fecaca;
     --kit-color-error-surface: #3b1212;
+    --kit-color-scheme: dark;
     --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6);
   }
 }
@@ -113,6 +115,7 @@
   --kit-color-warning-surface: #33270a;
   --kit-color-error: #fecaca;
   --kit-color-error-surface: #3b1212;
+  --kit-color-scheme: dark;
   --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6);
 }
 

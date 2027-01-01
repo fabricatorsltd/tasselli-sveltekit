@@ -28,6 +28,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-ui`: links and the unread mark take the new theme property `--kit-color-link`. While a theme does not set
   it they keep the accent, so nothing changes. Set it when the accent is too light to be read as text. See
   [the theme](docs/content/ui.md#theme).
+- `@tasselli/sveltekit-ui`: `Field` takes `type="date"`, a native date input whose value is an ISO 8601 date. The new theme
+  property `--kit-color-scheme` keeps its icon and calendar readable on a dark surface. See [the field](docs/content/ui.md#field).
 
 ### Fixes
 

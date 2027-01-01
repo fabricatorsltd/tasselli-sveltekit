@@ -85,6 +85,18 @@ describe('Select', () => {
     render(Select, { props: { label: 'Letter', options, hideLabel: true } });
     const label = document.querySelector('label')!;
     expect(label.textContent).toBe('Letter');
+  it('takes a date as an ISO date, with its bounds, and is empty while there is none', async () => {
+    const onchange = vi.fn();
+    render(Field, { props: { label: 'Start', name: 'start', type: 'date', value: '2026-03-31', min: '2026-01-01', max: '2026-12-31', onchange } });
+    const input = screen.getByLabelText('Start') as HTMLInputElement;
+    expect([input.type, input.value, input.min, input.max]).toEqual(['date', '2026-03-31', '2026-01-01', '2026-12-31']);
+    await fireEvent.input(input, { target: { value: '2026-04-01' } });
+    await fireEvent.change(input);
+    expect([input.value, onchange.mock.calls.length]).toEqual(['2026-04-01', 1]);
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+  });
+
     expect(label.classList.contains('kit-select__label--hidden')).toBe(true);
     expect(screen.getByRole('combobox', { name: 'Letter' })).toBeTruthy();
   });
