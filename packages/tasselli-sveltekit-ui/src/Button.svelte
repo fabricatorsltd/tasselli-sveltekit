@@ -1,17 +1,9 @@
 <script lang="ts">
   import './theme.css';
-  import type { Snippet } from 'svelte';
-  import type { HTMLButtonAttributes } from 'svelte/elements';
+  import type { ButtonProps } from './props.js';
 
-  // The Kit's own button, used inside its dialogs and notices. Not exported: a product styles its buttons itself.
-  interface Props extends Omit<HTMLButtonAttributes, 'class' | 'children'> {
-    tone?: 'neutral' | 'primary' | 'danger';
-    small?: boolean;
-    class?: string;
-    children: Snippet;
-    element?: HTMLButtonElement | undefined;
-  }
-  let { tone = 'neutral', small = false, class: className, children, element = $bindable(), ...rest }: Props = $props();
+  // The button of the Kit's dialogs, forms and notices, for a product that wants its own to look the same.
+  let { tone = 'neutral', small = false, class: className, children, element = $bindable(), ...rest }: ButtonProps = $props();
 </script>
 
 <button bind:this={element} type="button" class={['kit-button', `kit-button--${tone}`, small && 'kit-button--small', className]} {...rest}>{@render children()}</button>

@@ -2,8 +2,33 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { createRawSnippet } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
+import Button from './Button.svelte';
 import Field from './Field.svelte';
 import Select from './Select.svelte';
+
+describe('Button', () => {
+  const children = createRawSnippet(() => ({ render: () => '<span>Save</span>' }));
+
+  it('is a native button that submits nothing unless told to, and passes attributes and handlers on', async () => {
+    const onclick = vi.fn();
+    const { rerender } = render(Button, { props: { children, onclick, 'aria-describedby': 'why', class: 'mine' } });
+    const button = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect([button.type, button.getAttribute('aria-describedby')]).toEqual(['button', 'why']);
+    expect([...button.classList]).toEqual(expect.arrayContaining(['kit-button', 'kit-button--neutral', 'mine']));
+    await userEvent.setup().click(button);
+    expect(onclick).toHaveBeenCalledOnce();
+    await rerender({ children, type: 'submit', tone: 'danger', small: true });
+    expect(button.type).toBe('submit');
+    expect([...button.classList]).toEqual(expect.arrayContaining(['kit-button--danger', 'kit-button--small']));
+  });
+
+  it('keeps the focus while it is aria-disabled', () => {
+    render(Button, { props: { children, 'aria-disabled': true } });
+    const button = screen.getByRole('button', { name: 'Save' });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+  });
+});
 
 describe('Field', () => {
   it('names the input with a real label', () => {
@@ -60,6 +85,18 @@ describe('Field', () => {
     expect(document.querySelector('.kit-field')?.classList.contains('mine')).toBe(true);
   });
 
+  it('takes a date as an ISO date, with its bounds, and is empty while there is none', async () => {
+    const onchange = vi.fn();
+    render(Field, { props: { label: 'Start', name: 'start', type: 'date', value: '2026-03-31', min: '2026-01-01', max: '2026-12-31', onchange } });
+    const input = screen.getByLabelText('Start') as HTMLInputElement;
+    expect([input.type, input.value, input.min, input.max]).toEqual(['date', '2026-03-31', '2026-01-01', '2026-12-31']);
+    await fireEvent.input(input, { target: { value: '2026-04-01' } });
+    await fireEvent.change(input);
+    expect([input.value, onchange.mock.calls.length]).toEqual(['2026-04-01', 1]);
+    await fireEvent.input(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+  });
+
   it('can be disabled', () => {
     render(Field, { props: { label: 'Name', name: 'n', disabled: true } });
     expect((screen.getByLabelText('Name') as HTMLInputElement).disabled).toBe(true);
@@ -85,18 +122,6 @@ describe('Select', () => {
     render(Select, { props: { label: 'Letter', options, hideLabel: true } });
     const label = document.querySelector('label')!;
     expect(label.textContent).toBe('Letter');
-  it('takes a date as an ISO date, with its bounds, and is empty while there is none', async () => {
-    const onchange = vi.fn();
-    render(Field, { props: { label: 'Start', name: 'start', type: 'date', value: '2026-03-31', min: '2026-01-01', max: '2026-12-31', onchange } });
-    const input = screen.getByLabelText('Start') as HTMLInputElement;
-    expect([input.type, input.value, input.min, input.max]).toEqual(['date', '2026-03-31', '2026-01-01', '2026-12-31']);
-    await fireEvent.input(input, { target: { value: '2026-04-01' } });
-    await fireEvent.change(input);
-    expect([input.value, onchange.mock.calls.length]).toEqual(['2026-04-01', 1]);
-    await fireEvent.input(input, { target: { value: '' } });
-    expect(input.value).toBe('');
-  });
-
     expect(label.classList.contains('kit-select__label--hidden')).toBe(true);
     expect(screen.getByRole('combobox', { name: 'Letter' })).toBeTruthy();
   });

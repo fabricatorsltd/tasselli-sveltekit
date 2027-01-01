@@ -4,6 +4,7 @@
 import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
+import Button from './Button.svelte';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import CopyValue from './CopyValue.svelte';
 import DataTable from './DataTable.svelte';
@@ -67,6 +68,11 @@ describe('server rendering', () => {
   it('renders ConfirmDialog without the hint by default', () => {
     const { body } = render(ConfirmDialog, { props: { title: 'Delete?', label: 'Delete', action: () => {} } });
     expect(body).not.toContain('Hold Shift');
+  });
+
+  it('renders Button as a button that submits nothing', () => {
+    const children = createRawSnippet(() => ({ render: () => '<span>Save</span>' }));
+    expect(render(Button, { props: { children } }).body).toMatch(/<button type="button"[^>]*>.*Save/s);
   });
 
   it('renders Field, Select, DataTable and Notice with their roles and labels', () => {

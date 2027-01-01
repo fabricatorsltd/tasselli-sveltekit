@@ -1,6 +1,8 @@
 // What a product's editor sees from the package's .svelte.d.ts files; checked by svelte-check, never run. An unused
 // `@ts-expect-error` is an error, so the directive must keep catching the mistake.
 import type { ComponentProps } from 'svelte';
+import type Button from '@tasselli/sveltekit-ui/Button.svelte';
+import type { ButtonProps } from '@tasselli/sveltekit-ui/Button.svelte';
 import type ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
 import type { CopyValueProps } from '@tasselli/sveltekit-ui/CopyValue.svelte';
 import type { DataTableProps } from '@tasselli/sveltekit-ui/DataTable.svelte';
@@ -12,6 +14,10 @@ export const skippable: Props = { title: 'Delete?', action, shiftSkip: true };
 export const typed: Props = { title: 'Delete?', action, typed: { phrase: 'acme' } };
 // @ts-expect-error a typed confirmation cannot be skipped
 export const both: Props = { title: 'Delete?', action, typed: { phrase: 'acme' }, shiftSkip: true };
+
+export const primary: ComponentProps<typeof Button> = { tone: 'primary', type: 'submit', children: (() => {}) as unknown as ButtonProps['children'] };
+// @ts-expect-error a tone the Kit does not have
+export const loud: ButtonProps = { tone: 'loud', children: (() => {}) as unknown as ButtonProps['children'] };
 
 type Person = { id: string; name: string };
 type TableProps = DataTableProps<Person>;

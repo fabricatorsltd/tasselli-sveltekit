@@ -1,7 +1,7 @@
 # Build screens with the UI primitives
 
 `@tasselli/sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
-`ConfirmDialog`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`. They carry no product concept, no brand and no
+`ConfirmDialog`, `Button`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
 ceremony screens (step-up, sign-in, security and accessibility panels) have [their own guide](ceremonies-ui.md);
@@ -434,13 +434,41 @@ const stepUp: StepUpHandler = async ({ error }) => (await openStepUpDialog()) ==
 
 `runAction(action, { isStepUp, stepUp })` from `/confirm` is the same flow without the component.
 
+## Button
+
+The button of the Kit's own dialogs and forms, for a screen of yours that sits beside them.
+
+```svelte
+<Button onclick={preview}>Preview</Button>
+<Button type="submit" tone="primary" aria-disabled={saving}>Save</Button>
+<Button tone="danger" small aria-label="Remove Ada" onclick={remove}>Remove</Button>
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `tone` | `neutral` | `primary` for the main action, `danger` for one that destroys. |
+| `small` | `false` | The lower button of rows and notices. |
+| `element` | none | The `<button>`, bindable, for example to give it the focus. |
+| `class` | none | On the button. |
+
+It is a native `<button>`, and every other attribute and handler goes on it. `type` is `button` unless you give one, so it never
+submits a form by accident. While a request runs prefer `aria-disabled` to `disabled`, which takes the focus away: the button
+looks disabled and keeps the focus, but it still fires, so your handler ignores the press, and a form's `onsubmit` the second
+send. Button text that says what happens needs no `aria-label`; an icon alone does.
+
 ## Field
 
 A labelled text or date input.
 
 ```svelte
 <Field label="Email" name="email" type="email" bind:value={email} hint="We send the receipt here." error={emailError} required autocomplete="email" />
+<Field label="Start" name="start" type="date" bind:value={start} min="2026-01-01" />
 ```
+
+With `type="date"` the browser draws the field and its calendar in the format and language of the person, and `value` is always an
+ISO 8601 date such as `2026-03-31`: no time and no time zone. It is empty while the date is missing or incomplete, so
+`onchange` with an empty value is no error yet. `min` and `max` take the same form; the browser checks them only when it submits
+the form itself, and a person can type a date outside them, so check the value too.
 
 The label is a real `<label for>` with an id generated per instance (two fields named alike never collide). `hint` and
 `error` are tied to the input with `aria-describedby`, after any ids of your own `aria-describedby`. The error region
@@ -462,13 +490,7 @@ A native `<select>`: the platform supplies the keyboard behavior, the picker and
 Props: `options` (`{ value, label, disabled? }`), `label`, `name`, `value` (bindable), `hideLabel` (the real label stays,
 visually hidden), `placeholder` (`true` for the catalog text, or a string: a first, empty, disabled option), `hint`,
 `error`, `size="small"`, `fill`, `disabled`, `required`, `onchange(value)`, `class`. The error region behaves as
-<Field label="Start" name="start" type="date" bind:value={start} min="2026-01-01" />
 `Field`'s.
-
-With `type="date"` the browser draws the field and its calendar in the format and language of the person, and `value` is always an
-ISO 8601 date such as `2026-03-31`: no time and no time zone. It is empty while the date is missing or incomplete, so
-`onchange` with an empty value is no error yet. `min` and `max` take the same form; the browser checks them only when it submits
-the form itself, and a person can type a date outside them, so check the value too.
 
 ## DataTable
 
@@ -695,7 +717,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |

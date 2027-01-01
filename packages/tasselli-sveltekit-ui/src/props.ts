@@ -1,5 +1,5 @@
 import type { Snippet } from 'svelte';
-import type { HTMLInputAttributes } from 'svelte/elements';
+import type { HTMLButtonAttributes, HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
 import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
@@ -52,6 +52,17 @@ export interface DialogProps {
 export interface DialogApi {
   show(): void;
   close(): void;
+}
+
+export interface ButtonProps extends Omit<HTMLButtonAttributes, 'class' | 'children'> {
+  /** `primary` for the main action of a screen or form, `danger` for one that destroys. Default `neutral`. */
+  tone?: 'neutral' | 'primary' | 'danger';
+  /** The lower button of rows and notices. Default false. */
+  small?: boolean;
+  /** The element, bindable, for example to give it the focus. */
+  element?: HTMLButtonElement | undefined;
+  class?: string;
+  children: Snippet;
 }
 
 export interface FieldProps extends Omit<HTMLInputAttributes, 'value' | 'class' | 'children' | 'id' | 'name' | 'type'> {

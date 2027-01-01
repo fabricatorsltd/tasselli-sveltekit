@@ -94,6 +94,11 @@
       "svelte": "./dist/ConfirmDialog.svelte",
       "default": "./dist/ConfirmDialog.svelte"
     },
+    "./Button.svelte": {
+      "types": "./dist/Button.svelte.d.ts",
+      "svelte": "./dist/Button.svelte",
+      "default": "./dist/Button.svelte"
+    },
     "./Field.svelte": {
       "types": "./dist/Field.svelte.d.ts",
       "svelte": "./dist/Field.svelte",
@@ -242,6 +247,7 @@
       "./UiProvider.svelte": "workers-safe",
       "./Dialog.svelte": "workers-safe",
       "./ConfirmDialog.svelte": "workers-safe",
+      "./Button.svelte": "workers-safe",
       "./Field.svelte": "workers-safe",
       "./DataTable.svelte": "workers-safe",
       "./Toast.svelte": "workers-safe",
