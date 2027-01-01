@@ -95,3 +95,19 @@ test('the live regions of the sign-in stay rendered while empty, so a failure th
     expect(style, selector).toEqual({ text: '', display: expect.not.stringMatching(/^none$/), visibility: 'visible' });
   }
 });
+
+test('a link takes the accent in force where it is, and its own color once the theme sets one', async ({ page }) => {
+  await bff(page, { 'GET /state': { body: anonymous() } });
+  await page.goto('/ceremonies.html?scene=auth');
+  const link = page.getByRole('button', { name: 'Forgot your password?' });
+  const button = page.getByRole('button', { name: 'Sign in', exact: true });
+  const colorOf = (target: typeof link, property: 'color' | 'backgroundColor') => target.evaluate((element, name) => getComputedStyle(element)[name], property);
+  await expect(link).toHaveCSS('color', 'rgb(29, 78, 216)');
+  // The accent of a wrapper reaches the links inside it.
+  await page.addStyleTag({ content: 'main { --kit-color-accent: #facc15; }' });
+  await expect.poll(() => colorOf(link, 'color')).toBe('rgb(250, 204, 21)');
+  // A color of their own, set on the root, leaves the accent to the button.
+  await page.addStyleTag({ content: ':root { --kit-color-link: #854d0e; }' });
+  await expect.poll(() => colorOf(link, 'color')).toBe('rgb(133, 77, 14)');
+  await expect.poll(() => colorOf(button, 'backgroundColor')).toBe('rgb(250, 204, 21)');
+});

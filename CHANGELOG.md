@@ -25,6 +25,9 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-bff`: a context layer, a session or an elevation made by another copy of the package is refused with
   a `TypeError` when something is made from it. Before, such a session ran without its lock per browser. An `AppError` or a
   `BffConfigurationError` of another copy is now recognized.
+- `@tasselli/sveltekit-ui`: links and the unread mark take the new theme property `--kit-color-link`. While a theme does not set
+  it they keep the accent, so nothing changes. Set it when the accent is too light to be read as text. See
+  [the theme](docs/content/ui.md#theme).
 
 ### Fixes
 

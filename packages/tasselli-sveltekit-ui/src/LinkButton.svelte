@@ -18,7 +18,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--kit-color-accent);
+    color: var(--kit-color-link, var(--kit-color-accent));
     font: inherit;
     font-family: var(--kit-font-family);
     text-decoration: underline;

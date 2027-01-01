@@ -255,7 +255,7 @@
     font-weight: var(--kit-font-weight-strong);
   }
   a.kit-inbox__name {
-    color: var(--kit-color-accent);
+    color: var(--kit-color-link, var(--kit-color-accent));
   }
   a.kit-inbox__name:focus-visible {
     outline: var(--kit-focus-width) solid var(--kit-color-focus);
@@ -281,7 +281,7 @@
     font-size: var(--kit-font-size-small);
   }
   .kit-inbox__unread {
-    color: var(--kit-color-accent);
+    color: var(--kit-color-link, var(--kit-color-accent));
     font-weight: var(--kit-font-weight-strong);
   }
   @media (max-width: 30rem) {

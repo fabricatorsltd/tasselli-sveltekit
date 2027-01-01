@@ -62,6 +62,22 @@ describe('theme.css', () => {
     for (const name of Object.keys(light)) expect([...used].concat(['--kit-font-mono']), `${name} is never read`).toContain(name);
   });
 
+  it('colors links with their own property, and with the accent in force where they are while it is unset', async () => {
+    expect(light['--kit-color-link']).toBe('initial');
+    expect(Object.keys(darkMedia)).not.toContain('--kit-color-link');
+    let links = 0;
+    for (const file of (await readdir(join(root, 'src'))).filter((name) => name.endsWith('.svelte'))) {
+      const source = await readFile(join(root, 'src', file), 'utf8');
+      // The accent is a fill, a border or a mark; as the color of a text it goes through the link property.
+      expect(source, file).not.toMatch(/(?<![\w-])color:\s*var\(--kit-color-accent\)/);
+      for (const [use] of source.matchAll(/var\(--kit-color-link[^;]*/g)) {
+        expect(use, file).toBe('var(--kit-color-link, var(--kit-color-accent))');
+        links++;
+      }
+    }
+    expect(links).toBeGreaterThanOrEqual(3);
+  });
+
   it('keeps zero specificity so a product rule always wins', () => {
     expect(css.match(/^[^\s/*@}].*\{$/gm)?.every((selector) => selector.trimStart().startsWith(':where(')) ?? false).toBe(true);
   });

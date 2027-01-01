@@ -146,6 +146,22 @@ wrapper or on one component; its rule wins whatever the stylesheet order.
 }
 ```
 
+A light accent works as the fill of a button and not as the color of a text. Give the links a darker color of their own, and
+one for the dark scheme:
+
+```css
+:root {
+  --kit-color-accent: #facc15;
+  --kit-color-accent-contrast: #1a1a1a;
+  --kit-color-link: #854d0e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --kit-color-link: #fde047;
+  }
+}
+```
+
 The defaults follow the system color scheme and the accessibility attributes of [the preferences](accessibility.md):
 dark values apply under `prefers-color-scheme: dark` unless `data-theme` or `data-color-scheme` says `light`, and
 always under `dark`. A product that sets its own colors per scheme and contrast through `AccessibilityTheme.colors()`
@@ -164,8 +180,9 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-color-surface-subtle` | `#f4f4f5` | `#27272a` | Hover and secondary backgrounds |
 | `--kit-color-border` | `#d4d4d8` | `#3f3f46` | Decorative separators: table rows, dialog footer |
 | `--kit-color-border-control` | `#71717a` | `#8b8b94` | Borders of controls (needs 3:1 against the surface) |
-| `--kit-color-accent` | `#1d4ed8` | `#93c5fd` | Primary button |
+| `--kit-color-accent` | `#1d4ed8` | `#93c5fd` | Primary button, and the links while `--kit-color-link` is not set |
 | `--kit-color-accent-contrast` | `#ffffff` | `#0b1220` | Text on the primary button |
+| `--kit-color-link` | `initial` | same | Links and the unread mark, as text on the surface; unset, they take the accent. Set it, per scheme, when your accent does not reach 4.5:1 as text (see below) |
 | `--kit-color-danger` | `#b91c1c` | `#fca5a5` | Destructive button |
 | `--kit-color-danger-contrast` | `#ffffff` | `#2a0a0a` | Text on the destructive button |
 | `--kit-color-focus` | `#1d4ed8` | `#93c5fd` | Focus ring |

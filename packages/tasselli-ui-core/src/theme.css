@@ -3,6 +3,9 @@
  * product on :root, on a wrapper or on a component wins whatever the order of the stylesheets. The documented list is
  * docs/content/ui.md; a test keeps the two in step.
  *
+ * --kit-color-link is unset (initial): each use falls back to the accent in force where the link is, so an accent set on a
+ * wrapper reaches its links too. A var() here would fix the links to the accent of :root.
+ *
  * Not defined here, only read: --font-sans and --text-scale belong to the accessibility preferences.
  */
 :where(:root) {
@@ -14,6 +17,7 @@
   --kit-color-border-control: #71717a;
   --kit-color-accent: #1d4ed8;
   --kit-color-accent-contrast: #ffffff;
+  --kit-color-link: initial;
   --kit-color-danger: #b91c1c;
   --kit-color-danger-contrast: #ffffff;
   --kit-color-focus: #1d4ed8;
