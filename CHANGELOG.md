@@ -73,6 +73,8 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
 - `@tasselli/sveltekit-ui`: `StepUpDialog` starts on a second factor when the write or the host asks for one, instead of on the
   password. `@tasselli/bff` adds `params.reason` to 409 `Bff.StepUpRequired` with the refusal of the host, and `secondFactorFirst`
   of `/stepup` reads it for a dialog of your own.
+- `@tasselli/sveltekit-ui`: the open inbox of `NotificationBell` counts its padding and border in its width, so it no longer
+  passes the left edge of a narrow screen on a page without a `box-sizing` reset. There it is 34 pixels narrower.
 
 ## 0.10.0 (2026-12-29)
 

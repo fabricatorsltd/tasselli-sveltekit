@@ -147,6 +147,7 @@
     inset-block-start: calc(100% + var(--kit-space-2));
     inset-inline-end: 0;
     z-index: var(--kit-z-toast);
+    box-sizing: border-box;
     inline-size: min(var(--kit-dialog-width), calc(100vw - 2 * var(--kit-space-4)));
     max-block-size: min(32rem, 80vh);
     overflow: auto;

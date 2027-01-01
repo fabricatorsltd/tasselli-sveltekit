@@ -111,6 +111,9 @@ test('the two buttons of an item stay inside a narrow screen, large enough for a
   await page.getByRole('button', { name: /^Notifications/ }).click();
   const inbox = page.getByRole('region', { name: 'Notifications' });
   const edge = (await inbox.boundingBox())!;
+  const panel = (await page.locator('.kit-bell__panel').boundingBox())!;
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(320);
   for (const name of [/^Mark .*Notice 2/, /^Remove .*Notice 2/, /^Remove .*Notice 1/]) {
     const box = (await inbox.getByRole('button', { name }).boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(edge.x);
