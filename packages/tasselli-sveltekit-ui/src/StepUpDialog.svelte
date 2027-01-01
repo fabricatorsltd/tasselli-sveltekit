@@ -320,7 +320,7 @@
     // What this opening asked for: an answer that arrives after the dialog closed or opened again says nothing of it.
     const mine = generation;
     const current = () => mine === generation;
-    const asked = { session, resume };
+    const opening = { session, resume };
     try {
       if (method === 'totp') {
         const entered = code;
@@ -341,7 +341,7 @@
         const here = path === providerVerificationPath(pickedProvider) ? currentReturnPath() : undefined;
         const target = await beginProviderVerification(api, pickedProvider, { session, path, ...(resume ? { resume } : {}), ...(here ? { returnPath: here } : {}), ...(change ? { purpose: 'accountChange' as const } : {}) });
         if (!current()) {
-          takeProviderReturn(asked.session, asked.resume ? 'resume' : 'plain');
+          takeProviderReturn(opening.session, opening.resume ? 'resume' : 'plain');
           return;
         }
         // The page is about to leave: the controls stay locked, so the person cannot start it twice. A navigation that
