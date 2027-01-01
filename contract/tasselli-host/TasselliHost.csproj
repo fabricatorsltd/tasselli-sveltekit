@@ -43,6 +43,10 @@
   <ItemGroup Condition="'$(TasselliNotifications)' == 'true'">
     <PackageReference Include="Tasselli.Notifications.AspNetCore" Version="$(TasselliVersion)" />
   </ItemGroup>
+  <!-- The push channel of the inbox exists from 0.41; older builds leave its type out. -->
+  <PropertyGroup Condition="'$(TasselliNotificationPush)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASSELLI_NOTIFICATION_PUSH</DefineConstants>
+  </PropertyGroup>
   <!-- Document presence needs Tasselli.Presence.AspNetCore (Tasselli 0.35 and later); older builds leave it out. -->
   <PropertyGroup Condition="'$(TasselliPresence)' == 'true'">
     <DefineConstants>$(DefineConstants);TASSELLI_PRESENCE</DefineConstants>

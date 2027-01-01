@@ -442,6 +442,7 @@ ContractNotifications.MapStream(app, new Dictionary<string, AuthenticationSubjec
 ContractNotifications.MapUnsubscribe(app, new Dictionary<string, AuthenticationSubject>(StringComparer.OrdinalIgnoreCase)
 {
     [ContractDefaults.MailLogin] = mailSubject,
+    [ContractDefaults.InboxLogin] = inboxSubject,
 });
 #endif
 
@@ -1050,6 +1051,9 @@ internal sealed class ContractContext(DbContextOptions<ContractContext> options)
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
 #if TASSELLI_NOTIFICATIONS
         modelBuilder.ApplyTasselliNotifications();
+#if TASSELLI_NOTIFICATION_PUSH
+        modelBuilder.ApplyTasselliNotificationPush();
+#endif
 #endif
 #if TASSELLI_WEBHOOKS
         modelBuilder.ApplyTasselliWebhooks();

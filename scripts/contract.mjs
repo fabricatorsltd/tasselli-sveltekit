@@ -30,6 +30,8 @@
 // provider (TasselliProviderTest), which its cases read as CONTRACT_PROVIDER_TEST, and registers two runtime providers with
 // an own return address (TasselliOwnCallback), which their cases read as CONTRACT_OWN_CALLBACK. The same host
 // maps the management of workflows (TasselliWorkflows, Tasselli.Workflows.*), which the workflow cases read as CONTRACT_WORKFLOWS.
+// From 0.41 its inbox also removes a notification and has a type that allows push (TasselliNotificationPush), which their case
+// reads as CONTRACT_NOTIFICATION_PUSH.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -143,8 +145,10 @@ const workflows = major > 0 || minor >= 40;
 if (workflows && localFeed && !existsSync(join(localFeed, `Tasselli.Workflows.AspNetCore.${tasselliVersion}.nupkg`))) {
   fail(`${localFeed} holds no Tasselli.Workflows.AspNetCore.${tasselliVersion}.nupkg, which a Tasselli 0.40 host needs.`);
 }
+// The removal from the inbox and the push channel exist from 0.41.
+const notificationPush = notifications && (major > 0 || minor >= 41);
 if (realtime && skipNotifications) console.log('contract: CONTRACT_SKIP_NOTIFICATIONS=1: the notification cases are skipped');
-const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(webhookControl ? ['-p:TasselliWebhookControl=true'] : []), ...(search ? ['-p:TasselliSearch=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(deviceKeyApproval ? ['-p:TasselliDeviceKeyApproval=true'] : []), ...(everyRequest ? ['-p:TasselliEveryRequest=true'] : []), ...(providerTest ? ['-p:TasselliProviderTest=true'] : []), ...(ownCallback ? ['-p:TasselliOwnCallback=true'] : []), ...(workflows ? ['-p:TasselliWorkflows=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
+const msbuild = [`-p:TasselliVersion=${tasselliVersion}`, ...(emailCodes ? ['-p:TasselliEmailCodes=true', '-p:TasselliRuntimeLogin=true'] : []), ...(realtime ? ['-p:TasselliRealtime=true'] : []), ...(notifications ? ['-p:TasselliNotifications=true'] : []), ...(providerReauthentication ? ['-p:TasselliProviderReauthentication=true'] : []), ...(presence ? ['-p:TasselliPresence=true'] : []), ...(webhooks ? ['-p:TasselliWebhooks=true'] : []), ...(webhookControl ? ['-p:TasselliWebhookControl=true'] : []), ...(search ? ['-p:TasselliSearch=true'] : []), ...(accountChange ? ['-p:TasselliAccountChange=true'] : []), ...(deviceKeyApproval ? ['-p:TasselliDeviceKeyApproval=true'] : []), ...(everyRequest ? ['-p:TasselliEveryRequest=true'] : []), ...(providerTest ? ['-p:TasselliProviderTest=true'] : []), ...(ownCallback ? ['-p:TasselliOwnCallback=true'] : []), ...(workflows ? ['-p:TasselliWorkflows=true'] : []), ...(notificationPush ? ['-p:TasselliNotificationPush=true'] : []), ...(access ? ['-p:TasselliAccess=true', '-p:TasselliActionConfirmation=true', '-p:TasselliRememberedFactor=true'] : [])];
 
 let configFile = join(host, 'nuget.config');
 let restoreHint = 'restoring the Tasselli packages from nuget.org failed.';
@@ -251,7 +255,7 @@ async function suite(mode) {
   const vitest = spawnSync(
     process.execPath,
     [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(root, 'contract', 'vitest.config.ts'), ...only],
-    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '', CONTRACT_PRESENCE: presence ? '1' : '', CONTRACT_WEBHOOKS: webhooks ? '1' : '', CONTRACT_SEARCH: search ? '1' : '', CONTRACT_PROVIDER_TEST: providerTest ? '1' : '', CONTRACT_OWN_CALLBACK: ownCallback ? '1' : '', CONTRACT_WORKFLOWS: workflows ? '1' : '', CONTRACT_ACCESS: access ? '1' : '' }, stdio: 'inherit' },
+    { cwd: root, env: { ...inherited, ...settings, CONTRACT_BACKEND: backend, CONTRACT_TASSELLI_VERSION: tasselliVersion, CONTRACT_NOTIFICATIONS: notifications ? '1' : '', CONTRACT_PRESENCE: presence ? '1' : '', CONTRACT_WEBHOOKS: webhooks ? '1' : '', CONTRACT_SEARCH: search ? '1' : '', CONTRACT_PROVIDER_TEST: providerTest ? '1' : '', CONTRACT_OWN_CALLBACK: ownCallback ? '1' : '', CONTRACT_WORKFLOWS: workflows ? '1' : '', CONTRACT_NOTIFICATION_PUSH: notificationPush ? '1' : '', CONTRACT_ACCESS: access ? '1' : '' }, stdio: 'inherit' },
   );
   const passed = vitest.status === 0;
   if (!passed) {

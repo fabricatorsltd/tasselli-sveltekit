@@ -244,6 +244,9 @@ From 0.40 the script builds the host with `TasselliOwnCallback=true`, which regi
 and one by form_post. The tests check the address the host sends to the provider, sign in on it, and have the same answer
 refused on the shared address and on that of the other provider while the flow stays.
 
+From 0.41 the host also has a notification type that allows push (`CONTRACT_NOTIFICATION_PUSH=1`): a case of the inbox removes
+notifications and sets that channel.
+
 From 0.40 the script also builds the host with `TasselliWorkflows=true`, which maps `MapTasselliWorkflows` twice, the second
 time with a step-up on the publication (`CONTRACT_WORKFLOWS=1`), and `contract/workflows.contract.test.ts` draws through
 `createWorkflows`: the kinds and the limits, a workflow for a variant, a draft with a member the Kit does not know, a draft with

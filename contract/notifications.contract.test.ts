@@ -21,6 +21,8 @@ import { memoryContextStore, requestEvent } from '@tasselli/sveltekit-bff/testin
 import { createNotificationFeed, type NotificationClient } from '@tasselli/sveltekit-ui/notifications';
 
 const serves = process.env.CONTRACT_NOTIFICATIONS === '1';
+// The removal and the push channel, from Tasselli 0.41.
+const pushes = process.env.CONTRACT_NOTIFICATION_PUSH === '1';
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -254,9 +256,9 @@ function feedClient(b: ReturnType<typeof browser>): NotificationClient {
     },
     async operation(path, body) {
       const name = path.split('?')[0]!;
-      const id = /^\/notifications\/([0-9a-f-]{36})\/read$/.exec(name)?.[1];
+      const [, id, action] = /^\/notifications\/([0-9a-f-]{36})\/(read|remove)$/.exec(name) ?? [];
       const answer = id
-        ? await b.write('read', path, body, { params: { id } })
+        ? await b.write(action as 'read' | 'remove', path, body, { params: { id } })
         : name === '/notifications/read-all'
           ? await b.write('readAll', path, body)
           : name === '/notifications/preferences/digest'
@@ -299,6 +301,49 @@ test.runIf(serves)('the UI feed reads the count and the list of a scope, marks a
   feed.setScope('contract:closed');
   await feed.refresh();
   assert.equal((feed.current().error as { code?: string }).code, 'Notifications.NotFound');
+  hide();
+  stop();
+});
+
+test.runIf(pushes)('a removal takes a notification out of the inbox at the host, except a mandatory one not read yet, and the push setting of a type is stored there', async () => {
+  const b = await person();
+  const feed = createNotificationFeed(feedClient(b), { scope, page: { visible: () => true, onFocus: () => () => {}, onVisible: () => () => {} } });
+  const stop = feed.start();
+  const hide = feed.showList();
+  assert.equal((await fetch(`${backend}/contract/test/notifications/mail/${login}/mandatory`, { method: 'POST' })).status, 204);
+  await feed.refresh();
+  const before = feed.current();
+  const [mandatory, notice] = before.items;
+  assert.deepEqual([before.unread, mandatory?.type, mandatory?.read, notice?.title], [1, 'contract.inbox.alert', false, 'Notice 25'], JSON.stringify(before.error));
+
+  const refused = await feed.remove(mandatory!.id).then(
+    () => undefined,
+    (error: { code?: string; status?: number }) => [error.status, error.code],
+  );
+  assert.deepEqual(refused, [409, 'Notifications.Mandatory']);
+  await feed.refresh();
+  assert.deepEqual([feed.current().items[0]!.id, feed.current().unread], [mandatory!.id, 1], 'it stays');
+  await feed.markRead(mandatory!.id);
+  await feed.remove(mandatory!.id);
+  await feed.remove(notice!.id);
+  const after = await b.read('list', '/notifications');
+  assert.deepEqual([after.body.items[0].title, after.body.unread], ['Notice 24', 0]);
+  assert.equal(after.body.items.some((item: { id: string }) => item.id === mandatory!.id || item.id === notice!.id), false);
+  const uncovered = await b.write('remove', `/notifications/${notice!.id}/remove`, {}, { params: { id: notice!.id }, csrf: null });
+  assert.deepEqual([uncovered.status, uncovered.body.code], [403, 'Bff.CsrfRejected']);
+  const unknown = '00000000-0000-4000-8000-000000000000';
+  const missing = await b.write('remove', `/notifications/${unknown}/remove`, {}, { params: { id: unknown } });
+  assert.deepEqual([missing.status, missing.body.code], [404, 'Notifications.NotFound']);
+
+  const channelsOf = async (type: string) => (await b.read('preferences', '/notifications/preferences')).body.types.find((item: { type: string }) => item.type === type).channels;
+  const type = 'contract.inbox.push';
+  assert.equal((await channelsOf(type)).push, 'on');
+  assert.equal('push' in (await channelsOf('contract.inbox.notice')), false, 'a type without push has no such setting');
+  const set = (setting: string) => b.write('setPreference', `/notifications/preferences/${type}`, { channel: 'push', setting }, { params: { type } });
+  assert.equal((await set('off')).status, 204);
+  assert.equal((await channelsOf(type)).push, 'off');
+  const wrong = await set('daily');
+  assert.deepEqual([wrong.status, wrong.body.code], [400, 'Notifications.InvalidSetting']);
   hide();
   stop();
 });

@@ -27,6 +27,7 @@ internal static class ContractNotifications
     public const string Scope = "contract:inbox";
     public const string OtherScope = "contract/other";
     public const string NoticeType = "contract.inbox.notice";
+    public const string PushType = "contract.inbox.push";
     public const string MandatoryType = "contract.inbox.security";
     public const string MandatoryMailType = "contract.inbox.alert";
     public const string UnsubscribeLimit = "contract-unsubscribe";
@@ -54,6 +55,14 @@ internal static class ContractNotifications
                         .Allow(InboxChannel.InApp, InboxChannel.Mail)
                         .Sample(Json("""{"n":1}"""))
                 )
+#if TASSELLI_NOTIFICATION_PUSH
+                .Add(PushType, type =>
+                    type.Catalog(App, "notice.title", "notice.text")
+                        .Allow(InboxChannel.InApp, InboxChannel.Push)
+                        .PushTitleOnly()
+                        .Sample(Json("""{"n":1}"""))
+                )
+#endif
                 .Add(MandatoryType, type =>
                     type.Catalog(App, "security.title", "security.text")
                         .Allow(InboxChannel.InApp)
@@ -81,6 +90,10 @@ internal static class ContractNotifications
         services.AddSingleton<ContractMailOutbox>();
         services.AddSingleton<IMailOutbox>(provider => provider.GetRequiredService<ContractMailOutbox>());
         services.AddSingleton<IInboxRecipientDirectory, ContractRecipients>();
+#if TASSELLI_NOTIFICATION_PUSH
+        services.AddSingleton<IInboxPushDevices, ContractPushDevices>();
+        services.AddSingleton<IInboxPushSender, ContractPushSender>();
+#endif
         services.AddTasselliNotificationDispatcher<ContractContext>(options =>
         {
             options.PublicOrigin = publicOrigin;
@@ -181,6 +194,26 @@ internal static class ContractNotifications
 
     private static JsonElement Json(string value) => JsonDocument.Parse(value).RootElement.Clone();
 }
+
+#if TASSELLI_NOTIFICATION_PUSH
+// Nobody has a device here: the cases are about the inbox and the setting of the person.
+internal sealed class ContractPushDevices : IInboxPushDevices
+{
+    public ValueTask<IReadOnlyList<InboxPushDevice>> FindAsync(
+        string scope,
+        IReadOnlyList<AuthenticationSubject> subjects,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<IReadOnlyList<InboxPushDevice>>([]);
+
+    public ValueTask ForgetAsync(string scope, InboxPushDevice device, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+}
+
+internal sealed class ContractPushSender : IInboxPushSender
+{
+    public Task<InboxPushResult> SendAsync(InboxPush push, CancellationToken cancellationToken) =>
+        Task.FromResult(new InboxPushResult(InboxPushOutcome.Refused));
+}
+#endif
 
 internal sealed class ContractCatalog : ITranslationCatalogSource
 {
