@@ -5,7 +5,7 @@
   import { ceremonyErrorMessage, isExpiredFlow, reauthenticationRefusal, traceOf, type CeremonyAuthState } from './ceremony.js';
   import { isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
   import { tabbables } from './focus.js';
-  import { accountChangeOf, beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, holdsSecondFactor, providerVerificationPath, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword, type AccountChangeNeed } from './stepup.js';
+  import { accountChangeOf, beginProviderVerification, beginTotp, completeProviderVerification, completeTotp, currentReturnPath, hasProviderReturn, holdsFreshProof, holdsSecondFactor, providerVerificationPath, secondFactorFirst, stepUpMethods, stepUpProviders, takeProviderReturn, verifyWithPasskey, verifyWithPassword, type AccountChangeNeed } from './stepup.js';
   import ApprovalPanel from './ApprovalPanel.svelte';
   import Button from './Button.svelte';
   import Choice from './Choice.svelte';
@@ -50,6 +50,8 @@
   let session: string | undefined;
   // The methods the request accepts (an action confirmation names those that meet its assurance); none: all.
   let limit: StepUpRequest['methods'];
+  // The refusal being answered: it can say that only a second factor serves the write.
+  let asked: unknown;
   // The confirmable write an approval is begun for: the app shows it, and the host takes the approval for nothing else.
   let action = $state<string | undefined>();
   // An account change (Tasselli 0.36): the step-up begins with that purpose, at the level and with the methods the
@@ -120,6 +122,7 @@
         primary = request.factor === 'primary';
         resume = request.resume;
         limit = request.methods?.length ? request.methods : undefined;
+        asked = request.error;
         action = request.originalRequestId;
         change = need;
         open = true;
@@ -250,6 +253,10 @@
         const elsewhere = state.status === 'authenticated' && state.identity.mfa.factorElsewhere === true;
         if (methods.length === 0 && level !== 'primary') nowhere = named?.length === 0 && elsewhere ? 'elsewhere' : level === 'phishingResistant' && !supportsPasskeys() ? 'passkey' : 'unavailable';
       }
+      if (!primary && secondFactorFirst(state, asked)) {
+        const first = (value: string) => value === 'password' || value.startsWith('provider:');
+        methods = [...methods.filter((value) => !first(value)), ...methods.filter(first)];
+      }
       method = methods[0] ?? '';
     } catch (error) {
       if (mine !== generation) return;
@@ -371,6 +378,7 @@
     primary = false;
     resume = undefined;
     limit = undefined;
+    asked = undefined;
     action = undefined;
     change = undefined;
     nowhere = undefined;

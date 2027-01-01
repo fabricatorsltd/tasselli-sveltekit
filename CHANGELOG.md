@@ -48,6 +48,9 @@ older instance first, or update all of them to 0.10.0 and then to this version.
   "Notifications". A test that finds it by role and name needs both.
 - `@tasselli/sveltekit-ui`: `DataTable` works under a `Content-Security-Policy` that refuses style attributes. Equal columns write
   none, and a `template` is set once the page has started. See [the table](docs/content/ui.md#datatable).
+- `@tasselli/sveltekit-ui`: `StepUpDialog` starts on a second factor when the write or the host asks for one, instead of on the
+  password. `@tasselli/bff` adds `params.reason` to 409 `Bff.StepUpRequired` with the refusal of the host, and `secondFactorFirst`
+  of `/stepup` reads it for a dialog of your own.
 
 ## 0.10.0 (2026-12-29)
 

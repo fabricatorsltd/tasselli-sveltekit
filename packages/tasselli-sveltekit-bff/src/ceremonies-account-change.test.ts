@@ -149,7 +149,7 @@ test('a held account change proof is neither sent nor spent by a write that is n
   await op('/reauthentication/password', { password: 'secret', purpose: 'accountChange' });
   assert.deepEqual(JSON.parse((await body(sent('POST', '/auth/identity/reauthentication/password')[0]))!), { password: 'secret', purpose: 'accountChange' });
   const unlink = await op('/login-providers/remove', { providerId: 'google' }, { method: 'DELETE' });
-  assert.deepEqual([unlink.status, unlink.body.code, unlink.body.params], [409, 'Bff.StepUpRequired', undefined]);
+  assert.deepEqual([unlink.status, unlink.body.code, unlink.body.params], [409, 'Bff.StepUpRequired', { reason: 'Authentication.StepUpRequired' }]);
   assert.isNull(header(sent('DELETE', '/auth/identity/login-providers/google')[0]), 'Tasselli refuses it anywhere else');
   assert.strictEqual((await state()).stepUpProof?.purpose, 'accountChange', 'still held for its change');
   assert.strictEqual((await op('/factors/remove', { factorId: 'f-1' }, { method: 'DELETE' })).status, 200);

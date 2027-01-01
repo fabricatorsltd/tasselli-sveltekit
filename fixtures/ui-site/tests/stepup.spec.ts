@@ -61,8 +61,8 @@ test('Escape closes only the step-up dialog; the confirmation stays with the ste
 });
 
 test('while a verification runs the method radios keep focus and an arrow key does not change the method', async ({ page }) => {
-  const strong = authenticated({ stepUp: { assurance: 'strong', methods: ['totp'] }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: false } });
-  await bff(page, { 'GET /state': { body: strong }, 'POST /protected': refusal('Bff.StepUpRequired') });
+  const both = authenticated({ stepUp: { assurance: 'primary', methods: ['totp'] }, factors: { password: true, totp: true, passkeys: 0, recoveryCodes: false } });
+  await bff(page, { 'GET /state': { body: both }, 'POST /protected': refusal('Bff.StepUpRequired') });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   await page.route('**/api/reauthentication/password', async (route) => {

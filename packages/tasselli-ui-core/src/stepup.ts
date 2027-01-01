@@ -30,6 +30,20 @@ export function stepUpMethods(state: CeremonyAuthState | undefined, { passkeys }
 }
 
 /**
+ * Whether the second factors come before the password and the providers in a choice of verifications. A first factor proves
+ * the `primary` level only, so it does not serve a write that wants more: the refusal says so with `params.reason`
+ * `Authentication.StepUpRequired` (409 `Bff.StepUpRequired`), or the state with a step-up level above `primary`. False when the
+ * refusal is `Authentication.ReauthenticationRequired`, which only the first factor or a new sign-in resolves. Keep the
+ * first factor in the choice: an access rule of the host asks for a step-up in the same words when any fresh proof will do.
+ */
+export function secondFactorFirst(state: CeremonyAuthState | undefined, error?: unknown): boolean {
+  const raw = typeof error === 'object' && error !== null ? (error as { code?: unknown; params?: Record<string, unknown> }) : undefined;
+  const reason = raw?.code === 'Bff.StepUpRequired' ? raw.params?.reason : undefined;
+  if (reason === 'Authentication.ReauthenticationRequired') return false;
+  return reason === 'Authentication.StepUpRequired' || (state?.status === 'authenticated' && state.identity.stepUp.assurance !== 'primary');
+}
+
+/**
  * What a step-up is for: `accountChange` (Tasselli 0.36, RFC 0010) begins it for a password or factor change of a host
  * in `FreshFactor` mode, whose proof only such a change accepts. Without it the step-up is the plain one.
  */

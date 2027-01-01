@@ -1,5 +1,5 @@
 import { createRawSnippet } from 'svelte';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StackHost from '../test/StackHost.svelte';
@@ -125,7 +125,7 @@ describe('StepUpDialog', () => {
   });
 
   it('lets the person choose among methods and sends the authenticator code with the first Verify', async () => {
-    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, strong);
+    const client = fakeClient({ '/step-up/totp': ok, '/step-up/totp/complete': ok }, authenticated({ ...strongIdentity, stepUp: { assurance: 'primary', methods: ['passkey', 'totp'] } }));
     render(StepUpHost, { props: { config: { client }, open: true } });
     const user = userEvent.setup();
     const group = await screen.findByRole('group', { name: 'Verification method' });
@@ -143,6 +143,29 @@ describe('StepUpDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(client.calls.map((call) => call.path)).toEqual(['/step-up/totp', '/step-up/totp/complete']);
     expect(client.calls[1]).toEqual({ path: '/step-up/totp/complete', body: { code: '123456' }, method: 'POST' });
+  });
+
+  it('puts the second factors first when the write or the host asks for one, and keeps the password in the choice', async () => {
+    const stepUpAt = (assurance: string) => authenticated({ ...strongIdentity, stepUp: { assurance, methods: ['totp'] } });
+    const refused = (reason?: string) => failure('Bff.StepUpRequired', { status: 409, ...(reason ? { params: { reason } } : {}) });
+    const order = async (state: ReturnType<typeof authenticated>, error: unknown) => {
+      const client = fakeClient({ '/step-up/totp': ok }, state);
+      render(StepUpHost, { props: { config: { client }, confirm: { title: 'Delete?', label: 'Delete', shiftSkip: false, action: () => Promise.reject(error) } } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+      await fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      const group = await screen.findByRole('group', { name: 'Verification method' });
+      const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
+      const names = radios.map((radio) => radio.closest('label')!.textContent!.trim());
+      expect(radios[0]!.checked).toBe(true);
+      cleanup();
+      return names;
+    };
+    const second = ['Authenticator app', 'Password'];
+    const first = ['Password', 'Authenticator app'];
+    expect(await order(stepUpAt('primary'), refused('Authentication.StepUpRequired'))).toEqual(second);
+    expect(await order(stepUpAt('multiFactor'), refused())).toEqual(second);
+    expect(await order(stepUpAt('primary'), refused())).toEqual(first);
+    expect(await order(stepUpAt('multiFactor'), refused('Authentication.ReauthenticationRequired'))).toEqual(first);
   });
 
   it('shows the code field with the instruction for an authenticator-only account and verifies on the first press', async () => {

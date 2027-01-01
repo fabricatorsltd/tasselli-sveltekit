@@ -293,7 +293,7 @@ describe('StepUpDialog: approval in the app', () => {
   });
 
   it('waits before the first code when the person moved to it in the dialog', async () => {
-    const client = fakeClient({ [stepUp]: code(), [poll(stepUp)]: () => waiting() }, holder({ reauthentication: { password: true, providers: [] } }));
+    const client = fakeClient({ [stepUp]: code(), [poll(stepUp)]: () => waiting() }, holder({ reauthentication: { password: true, providers: [] }, stepUp: { assurance: 'primary', methods: ['deviceKeyApproval'] } }));
     await open(client);
     await fireEvent.click(screen.getByRole('radio', { name: 'App on your phone' }));
     await pass(0.3);

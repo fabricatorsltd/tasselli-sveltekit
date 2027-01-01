@@ -716,12 +716,16 @@ test('keepInvalidProof passes the definitive refusal of a proof sent in the head
     });
     assert.isNull(requests[0]!.headers.get('x-tasselli-step-up'));
   }
-  for (const answer of [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }), tasselliErrorResponse('Authentication.ReauthenticationRequired', { status: 401 }), tasselliErrorResponse('Authentication.InvalidProof', { status: 409 })]) {
+  for (const [answer, reason] of [
+    [tasselliErrorResponse('Authentication.StepUpRequired', { status: 401 }), 'Authentication.StepUpRequired'],
+    [tasselliErrorResponse('Authentication.ReauthenticationRequired', { status: 401 }), 'Authentication.ReauthenticationRequired'],
+    [tasselliErrorResponse('Authentication.InvalidProof', { status: 409 }), undefined],
+  ] as const) {
     const { steps, run } = setup({ 'POST /settings': [answer] });
     await run(async (context, event) => {
       signedIn(context, 'proof-1');
       const error = await rejected(steps.stepUpWrite(event, context, '/settings', {}, { fresh: true, keepInvalidProof: true }));
-      assert.deepEqual([error.code, error.status], ['Bff.StepUpRequired', 409]);
+      assert.deepEqual([error.code, error.status, error.params], ['Bff.StepUpRequired', 409, reason ? { reason } : undefined]);
       assert.isUndefined(context.stepUp);
     });
   }

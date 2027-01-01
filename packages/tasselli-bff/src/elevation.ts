@@ -149,7 +149,7 @@ export interface Elevation<Product, E extends BffEvent = BffEvent> {
   elevate(event: E, context: KitContext<Product>, proof: string): Promise<void>;
   /**
    * A write that may need a recent verification. A refusal (StepUpRequired, ReauthenticationRequired, InvalidProof)
-   * answers 409 `Bff.StepUpRequired` and keeps the return target for 30 minutes; MfaLoginRequired passes through.
+   * answers 409 `Bff.StepUpRequired` (with the first two as `params.reason`) and keeps the return target for 30 minutes; MfaLoginRequired passes through.
    */
   stepUpWrite<T = unknown>(event: E, context: KitContext<Product>, path: string, input: unknown, options?: StepUpWriteOptions): Promise<UpstreamResult<T>>;
   /**
@@ -413,7 +413,10 @@ export function createElevation<Product, E extends BffEvent = BffEvent>(options:
       if (write.accountChange === true && live?.purpose === 'accountChange' && error.source === 'backend' && error.status === 400 && error.code === 'Authentication.InvalidProof') {
         throw new AppError('Bff.StepUpRequired', 409, { params: { purpose: 'accountChange' } });
       }
-      throw new AppError('Bff.StepUpRequired', 409);
+      // Which verification resolves it: a second factor (StepUpRequired), or only the first one or a new sign-in
+      // (ReauthenticationRequired). A spent or refused proof says neither.
+      const named = error.source === 'backend' && (error.code === 'Authentication.StepUpRequired' || error.code === 'Authentication.ReauthenticationRequired');
+      throw new AppError('Bff.StepUpRequired', 409, named ? { params: { reason: error.code } } : {});
     }
   }
 

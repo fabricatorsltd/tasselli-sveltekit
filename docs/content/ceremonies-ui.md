@@ -60,7 +60,10 @@ failure, never an empty dialog.
 Mounted inside a `UiProvider`, the dialog registers as the provider's step-up handler. A `ConfirmDialog` whose action
 the BFF refuses with 409 `Bff.StepUpRequired` then opens it, waits, and runs the action again once when the person
 verified. An explicit `stepUp` prop of the provider wins over the dialog, and an enclosing provider's handler is the
-fallback. With two dialogs mounted the newer one answers, and unmounting it gives the handler back to the older one.
+fallback. The dialog starts on what serves the write: when the refusal carries `params.reason`
+`Authentication.StepUpRequired`, or the state's `stepUp.assurance` is above `primary`, the second factors come before the
+password and the providers, which stay in the choice because a rule of the host can ask for any fresh proof in the same words.
+After `Authentication.ReauthenticationRequired` the first factor comes first. With two dialogs mounted the newer one answers, and unmounting it gives the handler back to the older one.
 Requests take turns: each proof is used once, so two refused actions never share a verification. A dialog that unmounts
 while requests wait answers each of them `false`, so the confirmation behind it stops working and shows the step-up
 message.
@@ -86,7 +89,7 @@ Methods: `run(request?)` opens the dialog and answers `true` after a verificatio
 `SecurityPanel` with `primaryProof` sends one) offers only the password, described by `kit.stepup.primary_description`
 instead of the `description`, and the providers, a provider proof being of the first factor too (with a provider
 offered the description is `kit.stepup.primary_provider_description`); the next request offers every method again
-(0.4.0). A request with `methods` (Kit 0.5; a `ConfirmDialog` with `confirmable` sends the methods that meet the host's assurance for this account: `primary` for the password and the providers, `totp`, `passkey`, `deviceKeyApproval`) offers only those, and opens even when the BFF holds a proof, since the host judges the proof against the assurance it asks for. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `verifyWithPassword`,
+(0.4.0). A request with `methods` (Kit 0.5; a `ConfirmDialog` with `confirmable` sends the methods that meet the host's assurance for this account: `primary` for the password and the providers, `totp`, `passkey`, `deviceKeyApproval`) offers only those, and opens even when the BFF holds a proof, since the host judges the proof against the assurance it asks for. The plain-TypeScript parts are `stepUpMethods(state, { passkeys })`, `secondFactorFirst(state, error)`, `verifyWithPassword`,
 `beginTotp`, `completeTotp`, `verifyWithPasskey`, `beginApproval` and `watchApproval` from `/stepup`, for a product that builds its own screen, and for
 a provider `stepUpProviders(state, offered)`, `providerVerificationPath(id)`, `beginProviderVerification(client, id,
 { session, path?, resume? })`, `hasProviderReturn(kind)`, `takeProviderReturn(session, kind)` and

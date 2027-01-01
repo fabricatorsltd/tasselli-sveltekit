@@ -721,7 +721,9 @@ proofs, `fresh` writes or ordinary upstream calls. The trusted pre-dispatch retr
   binding it was held for ([calls that spend a proof](#calls-that-spend-a-proof)). By default a lapsed session
   renews and answers 409 `Bff.StepUpRequired`, as does a CSRF recovery. The person verifies again. A later
   `stepUpWrite` never sends the used proof again.
-- `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`. When `returnView`
+- `StepUpRequired`, `ReauthenticationRequired` or `InvalidProof` answer 409 `Bff.StepUpRequired`, with the first two as
+  `params.reason` (`Authentication.StepUpRequired`: a second factor, or a fresh proof a rule of the host asks for;
+  `Authentication.ReauthenticationRequired`: the first factor or a new sign-in). When `returnView`
   is given and `returnTarget` accepts it, it is kept as `authReturn` for 30 minutes. A refusal under a window that
   was open marks the next proof for the header for 5 minutes (`freshProof`).
 - `keepInvalidProof: true` answers the backend's definitive refusal of the proof this write sent in the header (a 400
@@ -763,7 +765,7 @@ opens the window directly and records its end in `elevatedUntil`, under the same
 | `Bff.SignInRequired`, 401 | `currentAuth` without a session |
 | `Bff.CsrfRejected`, 403 | `admitWrite` refused the browser request |
 | `Bff.LoginExpired`, 409 | `completeSession` without a held proof |
-| `Bff.StepUpRequired`, 409 | The write needs a new verification |
+| `Bff.StepUpRequired`, 409 | The write needs a new verification; `params.reason` names the host's refusal when there was one |
 | `Authentication.AccessDenied`, 403, and `Authentication.AccessPolicyUnavailable`, 503 | The host's access policy refused the state read of `currentAuth`; the session stays |
 | `Bff.InvalidBackendResponse`, 502 | A cookie outside the contract, a binding answer without a token, a malformed login or state answer, an elevation answer without `elevatedUntil` |
 | `Bff.InvalidConfiguration`, 503 | A proof must go in a header and the strategy has none; a file of `stepUpWrite` under `proofHeader()`, or one the backend wants a proof for although a window is open |

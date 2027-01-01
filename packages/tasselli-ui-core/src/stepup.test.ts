@@ -1,7 +1,7 @@
 // Runs in Node and in workerd: the step-up method rules and the operations they call.
 import { assert, test } from 'vitest';
 import { anonymous, authenticated, fakeClient } from '../test/fixtures.ts';
-import { accountChangeOf, accountChangeRequest, beginTotp, completeProviderVerification, completeTotp, holdsFreshProof, providerVerificationPath, stepUpMethods, stepUpProviders, verifyWithPassword } from './stepup.ts';
+import { accountChangeOf, accountChangeRequest, beginTotp, completeProviderVerification, completeTotp, holdsFreshProof, providerVerificationPath, secondFactorFirst, stepUpMethods, stepUpProviders, verifyWithPassword } from './stepup.ts';
 
 test('a password is offered when the state lists password reauthentication', () => {
   assert.deepEqual(stepUpMethods(authenticated(), { passkeys: true }), ['password']);
@@ -109,3 +109,15 @@ test('an account change request is asked only in FreshFactor mode of a person wi
   assert.isUndefined(accountChangeRequest(anonymous()));
 });
 
+
+test('the second factors come first when the refusal or the state asks for more than a first factor', () => {
+  const refused = (reason?: string) => ({ code: 'Bff.StepUpRequired', params: reason ? { reason } : undefined });
+  const at = (assurance: string) => authenticated({ stepUp: { assurance, methods: ['totp'] } });
+  assert.isTrue(secondFactorFirst(at('primary'), refused('Authentication.StepUpRequired')));
+  assert.isTrue(secondFactorFirst(at('multiFactor'), refused()));
+  assert.isTrue(secondFactorFirst(at('phishingResistant')));
+  assert.isFalse(secondFactorFirst(at('primary'), refused()));
+  assert.isFalse(secondFactorFirst(at('multiFactor'), refused('Authentication.ReauthenticationRequired')));
+  assert.isFalse(secondFactorFirst(at('primary'), { code: 'Bff.Other', params: { reason: 'Authentication.StepUpRequired' } }), 'the reason of another refusal');
+  assert.isFalse(secondFactorFirst(undefined, 'text'));
+});
