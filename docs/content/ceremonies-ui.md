@@ -633,9 +633,12 @@ person can now prove with the new app.
   subjects you choose, and read there what it means for the strength of a recovery code. The state does not say whether the
   option is on, so the panel cannot find out by itself.
 - The host refuses when the option is off, and when the recovery sign-in is older than its `StepUpMaximumAge`. Both read
-  `kit.security.replace_refused`: another recovery code, or support. No verification is asked, since one would raise the
+  `kit.security.replace_refused`, also when the sign-in grows too old between the key and its first code: another recovery code,
+  or support. No verification is asked, since one would raise the
   session above the recovery code, and such a session may not replace the app.
 - It asks for no fresh factor in `FreshFactor` mode either: the factor to prove is the one that is lost.
+- When the answer to the first code is lost, `kit.security.replace_unknown` says to keep the new app, which may be the one that
+  works, and the panel reads the methods again.
 - The `actions` snippet gets `replaceTotp` beside `addTotp`.
 
 ### Fresh factor for account changes
@@ -1087,6 +1090,7 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.security.replace_refused` | The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support. | `SecurityPanel` with `recoveryReplacement` |
 | `kit.security.passkey_title` | Add a passkey | `SecurityPanel` |
 | `kit.security.passkey_text` | Your browser asks you to confirm with your device. | `SecurityPanel` |
+| `kit.security.replace_unknown` | We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Try it at your next sign-in before you replace it again. | `SecurityPanel` with `recoveryReplacement`: the answer to the new app's first code did not arrive whole |
 | `kit.security.passkey_ready` | You are verified. Press the button to create the passkey now. | `SecurityPanel` |
 | `kit.security.passkey_create` | Create the passkey | `SecurityPanel` |
 | `kit.security.passkey_done` | The passkey was added. | `SecurityPanel` |

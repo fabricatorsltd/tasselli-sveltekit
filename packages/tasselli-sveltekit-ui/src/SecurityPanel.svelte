@@ -2,7 +2,7 @@
   import './theme.css';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { getUiContext, type StepUpHandler } from './context.js';
-  import { ceremonyErrorMessage, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
+  import { ceremonyErrorMessage, errorCode, isOutcomeUnknown, reauthenticationRefusal, traceOf, type CeremonyAnswer, type CeremonyAuthState } from './ceremony.js';
   import { isStepUpRequired, runAction } from './confirm.js';
   import { isolate } from '@tasselli/ui-core/isolate';
   import { createPasskey, createPasskeyEnrollment, isPasskeyFailure, passkeyFailureKey, supportsPasskeys } from './passkeys.js';
@@ -40,7 +40,8 @@
   let live = $state<SecuritySession[] | null | 'failed' | undefined>();
   let passkeysOk = $state(false);
   let pending = $state(false);
-  let failure = $state<{ error: unknown } | undefined>();
+  // `lost`: the answer to a replacement did not arrive, and the new app may be the one that works.
+  let failure = $state<{ error: unknown; lost?: boolean } | undefined>();
   // The failure the person edited the code after: the field no longer points at it, the failure line stays.
   let edited = $state<{ error: unknown }>();
   let status = $state('');
@@ -83,8 +84,11 @@
   const change = $derived(identity?.accountChange);
   // A replacement the host refuses for the session is not asked again with a verification: a session raised above the
   // recovery code may not replace the app at all. The way on is another code, or support.
-  const replacementRefused = $derived(replacing && enrolment?.kind === 'totp' && isStepUpRequired(failure?.error));
-  const errorText = $derived(replacementRefused ? (ui.known(failure!.error) ?? ui.t('kit.security.replace_refused')) : failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
+  // The completion goes without the BFF's step-up, so the host's own codes arrive there.
+  const replacementRefusals = ['Bff.StepUpRequired', 'Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired', 'Authentication.FactorAlreadyExists'];
+  const refusesReplacement = (error: unknown) => replacementRefusals.includes(errorCode(error) ?? '');
+  const replacementRefused = $derived(replacing && enrolment?.kind === 'totp' && refusesReplacement(failure?.error));
+  const errorText = $derived(failure?.lost ? (ui.known(failure.error) ?? ui.t('kit.security.replace_unknown')) : replacementRefused ? (ui.known(failure!.error) ?? ui.t('kit.security.replace_refused')) : failure ? (isPasskeyFailure(failure.error) ? ui.t(passkeyFailureKey(failure.error)) : ceremonyErrorMessage(ui, failure.error)) : '');
   const methodNames = $derived<Record<string, string>>({ totp: ui.t('kit.security.summary_totp'), passkey: ui.t('kit.auth.method_passkey'), recovery: ui.t('kit.security.summary_codes') });
   const busy = $derived(pending || enrolment?.phase === 'ready');
 
@@ -355,12 +359,24 @@
   // The authenticator begin (with its step-up, rerun once by `guarded`) and the key it delivers once.
   async function openTotp(label: string) {
     const begin = () => api!.operation<{ sharedSecret?: string; provisioningUri?: string; expiresAt?: string }>('/factors/totp/enrollment', { name: label });
-    const { value } = replacing ? await begin() : (await guarded(begin, true)).value;
+    const { value } = replacing ? await beginReplacement(begin) : (await guarded(begin, true)).value;
     if (typeof value?.sharedSecret !== 'string' || typeof value.provisioningUri !== 'string') throw new TypeError('The enrollment answer has no secret.');
     // Without an image the secret and the address below are enough.
     const image = await drawnQr(render, value.provisioningUri);
     const expiresAt = value.expiresAt ? Date.parse(value.expiresAt) : Number.NaN;
     enrolment = { kind: 'totp', phase: 'code', secret: value.sharedSecret, address: value.provisioningUri, image, expiresAt: Number.isNaN(expiresAt) ? undefined : expiresAt };
+  }
+
+  // The BFF sends a proof it still holds with the begin, and a second factor's raises the request above the recovery
+  // code, where the host refuses a replacement. That attempt spent the proof: the begin goes once more without it.
+  async function beginReplacement<T>(begin: () => Promise<T>): Promise<T> {
+    const held = (await api!.state().catch(() => undefined))?.stepUpProof !== undefined;
+    try {
+      return await begin();
+    } catch (error) {
+      if (!held || destroyed || !refusesReplacement(error)) throw error;
+      return begin();
+    }
   }
 
   async function completeTotp(event: SubmitEvent) {
@@ -382,6 +398,13 @@
         code = '';
       }
     });
+    if (!ok && replacing && failure && isOutcomeUnknown(failure.error)) {
+      // The step is over: a second try of the same code could only be refused. What the host has now is read again.
+      failure = { ...failure, lost: true };
+      enrolment = undefined;
+      await reload();
+      void focusAfter(() => listHeading);
+    }
     if (ok) {
       await changed();
       void focusAfter(() => listHeading);

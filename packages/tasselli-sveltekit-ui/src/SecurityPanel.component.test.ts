@@ -1539,6 +1539,48 @@ describe('SecurityPanel: a lost authenticator app, in a session opened with a re
     expect(alertText()).toBe('');
   });
 
+  const toCode = async (user: ReturnType<typeof userEvent.setup>) => {
+    await waitFor(() => expect(replace()).not.toBeNull());
+    await user.click(replace()!);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.type(await screen.findByLabelText('Authenticator code'), '123456{Enter}');
+  };
+
+  it('names the way on when the sign-in grew too old between the key and its code', async () => {
+    for (const code of ['Authentication.StepUpRequired', 'Authentication.ReauthenticationRequired']) {
+      document.body.innerHTML = '';
+      const { user } = mount({ state: recovered(), panel: { recoveryReplacement: true }, handlers: { '/factors/totp/enrollment': begun, '/factors/totp/enrollment/complete': () => Promise.reject(failure(code, { status: 401, source: 'backend' })) } });
+      await toCode(user);
+      await waitFor(() => expect(alertText()).toBe('The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support.'));
+    }
+  });
+
+  it('says to keep the new app when the answer to its code is lost, and reads the methods again', async () => {
+    const onChanged = vi.fn();
+    const { client, user } = mount({ state: recovered(), panel: { recoveryReplacement: true, onChanged }, handlers: { '/factors/totp/enrollment': begun, '/factors/totp/enrollment/complete': () => Promise.reject(failure('Bff.NetworkFailure', { status: 0, outcomeUnknown: true })) } });
+    await waitFor(() => expect(factorReads(client)).toHaveLength(1));
+    await toCode(user);
+    await waitFor(() => expect(alertText()).toMatch(/^We could not tell whether the new app is active\. Keep it on your device/));
+    await waitFor(() => expect(factorReads(client)).toHaveLength(2));
+    expect(screen.queryByText('NEWKEY')).toBeNull();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(client.count('/factors/totp/enrollment/complete')).toBe(1);
+  });
+
+  it('begins once more when a proof the BFF still held raised the session above the recovery code', async () => {
+    for (const held of [true, false]) {
+      document.body.innerHTML = '';
+      const state = { ...recovered(), ...(held ? { stepUpProof: { expiresAt: new Date(Date.now() + 60_000).toISOString() } } : {}) };
+      const { client, user } = mount({ state, panel: { recoveryReplacement: true }, handlers: { '/factors/totp/enrollment': (_body, attempt) => (attempt === 1 ? Promise.reject(failure('Authentication.FactorAlreadyExists', { status: 409 })) : Promise.resolve(begun)) } });
+      await waitFor(() => expect(replace()).not.toBeNull());
+      await user.click(replace()!);
+      await user.click(screen.getByRole('button', { name: 'Continue' }));
+      if (held) expect(await screen.findByLabelText('Authenticator code')).toBeTruthy();
+      else await waitFor(() => expect(alertText()).toContain('The app cannot be replaced from this session.'));
+      expect(client.count('/factors/totp/enrollment')).toBe(held ? 2 : 1);
+    }
+  });
+
   it('gives its start to the actions of a product', async () => {
     const seen: unknown[] = [];
     const actions = createRawSnippet<[{ replaceTotp?: () => void; addTotp?: () => void }]>((context) => ({

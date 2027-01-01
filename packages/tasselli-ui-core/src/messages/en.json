@@ -248,6 +248,7 @@
   "kit.security.replace_done": "The new authenticator app is set up, and the old one no longer works.",
   "kit.security.replace_refused": "The app cannot be replaced from this session. Sign out and sign in again with another recovery code, or contact support.",
   "kit.security.passkey_title": "Add a passkey",
+  "kit.security.replace_unknown": "We could not tell whether the new app is active. Keep it on your device: it may have replaced the old one already. Try it at your next sign-in before you replace it again.",
   "kit.security.passkey_text": "Your browser asks you to confirm with your device.",
   "kit.security.passkey_ready": "You are verified. Press the button to create the passkey now.",
   "kit.security.passkey_create": "Create the passkey",

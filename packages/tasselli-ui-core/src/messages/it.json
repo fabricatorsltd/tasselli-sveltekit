@@ -248,6 +248,7 @@
   "kit.security.replace_done": "La nuova app di autenticazione è configurata e quella vecchia non funziona più.",
   "kit.security.replace_refused": "L'app non può essere sostituita da questa sessione. Esci e accedi di nuovo con un altro codice di recupero, oppure contatta l'assistenza.",
   "kit.security.passkey_title": "Aggiungi una passkey",
+  "kit.security.replace_unknown": "Non siamo riusciti a capire se la nuova app è attiva. Conservala sul dispositivo: potrebbe aver già sostituito quella vecchia. Provala al prossimo accesso prima di sostituirla di nuovo.",
   "kit.security.passkey_text": "Il browser ti chiede di confermare con il tuo dispositivo.",
   "kit.security.passkey_ready": "La verifica è riuscita. Premi il pulsante per creare subito la passkey.",
   "kit.security.passkey_create": "Crea la passkey",
