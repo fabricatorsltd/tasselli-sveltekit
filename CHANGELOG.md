@@ -46,6 +46,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
 - `@tasselli/sveltekit-ui`: the host of `Toast` is a named landmark (`role="region"`, before `role="group"`), so its message is not
   outside every landmark of the page. Its default name is now "Messages", since the notification inbox is a region named
   "Notifications". A test that finds it by role and name needs both.
+- `@tasselli/sveltekit-ui`: `DataTable` works under a `Content-Security-Policy` that refuses style attributes. Equal columns write
+  none, and a `template` is set once the page has started. See [the table](docs/content/ui.md#datatable).
 
 ## 0.10.0 (2026-12-29)
 

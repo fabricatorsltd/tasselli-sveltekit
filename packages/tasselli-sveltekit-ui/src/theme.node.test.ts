@@ -56,8 +56,9 @@ describe('theme.css', () => {
     const files = (await readdir(join(root, 'src'))).filter((file) => file.endsWith('.svelte'));
     const used = new Set<string>();
     for (const file of files) for (const [, name] of (await readFile(join(root, 'src', file), 'utf8')).matchAll(/var\((--kit-[\w-]+)/g)) used.add(name!);
-    // --kit-table-columns is set by DataTable itself, from its template.
+    // DataTable sets these two itself, from its template.
     used.delete('--kit-table-columns');
+    used.delete('--kit-table-flow');
     for (const name of used) expect(Object.keys(light), name).toContain(name);
     for (const name of Object.keys(light)) expect([...used].concat(['--kit-font-mono']), `${name} is never read`).toContain(name);
   });

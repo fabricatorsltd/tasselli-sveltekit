@@ -8,11 +8,19 @@
   let { columns, rows, key, template, label, labelledby, loading = false, cell, empty, class: className }: DataTableProps<Row> = $props();
 
   const ui = getUiContext();
-  const columnsTemplate = $derived(template ?? `repeat(${Math.max(columns.length, 1)}, minmax(0, 1fr))`);
+  let root = $state<HTMLElement>();
+
+  // A Content-Security-Policy that refuses style attributes drops the template the server wrote: it is set again from
+  // the script, which such a policy lets through. Equal columns need no template and write no style.
+  $effect(() => {
+    if (!root || template === undefined) return;
+    root.style.setProperty('--kit-table-columns', template);
+    root.style.setProperty('--kit-table-flow', 'row');
+  });
   const idle = $derived(!loading && rows.length > 0);
 </script>
 
-<div class={['kit-table', className]} style:--kit-table-columns={columnsTemplate}>
+<div bind:this={root} class={['kit-table', className]} style:--kit-table-columns={template} style:--kit-table-flow={template === undefined ? undefined : 'row'}>
   <div class="kit-table__grid" role="table" aria-label={label} aria-labelledby={labelledby} aria-busy={loading || undefined} aria-rowcount={rows.length + 1}>
     <div class="kit-table__row kit-table__row--head" role="row">
       {#each columns as column (column.id)}
@@ -40,6 +48,9 @@
 
 <style>
   .kit-table {
+    /* No template: equal columns, also inside the cell of a table that has one. */
+    --kit-table-columns: none;
+    --kit-table-flow: column;
     container-type: inline-size;
     font-family: var(--kit-font-family);
     font-size: var(--kit-font-size);
@@ -53,6 +64,9 @@
   .kit-table__row {
     display: grid;
     grid-template-columns: var(--kit-table-columns);
+    grid-auto-columns: minmax(0, 1fr);
+    /* Cells past the tracks of a template go on a new line. */
+    grid-auto-flow: var(--kit-table-flow);
     border-block-start: var(--kit-border-width) solid var(--kit-color-border);
   }
   .kit-table__row--head {

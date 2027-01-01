@@ -508,7 +508,11 @@ A list as a grid with ARIA table roles; the cell content is yours.
 `columns` are `{ id, header, srHeader?, align?, mobile?, rowHeader? }`: `srHeader` names a column whose header is visually
 empty, `align: 'end'` right-aligns, `rowHeader` makes the cell the row's name (`rowheader`), and `mobile` (`inline` or
 `line`) says how the cell behaves when rows stack. `template` is the CSS `grid-template-columns` (default equal
-columns). `label` or `labelledby` names the table; the types require one of them. One `role="status"` region stays
+columns). A `template` is the one style
+the Kit writes as an attribute in the server's HTML. Under a `Content-Security-Policy` without `style-src-attr 'unsafe-inline'`
+(or the same in `style-src`) the browser drops and reports that attribute: the columns are equal until the page starts, then
+the component sets the template from its script, which the policy allows. Nothing else in the table needs the permission, and
+without a `template` nothing is reported. `label` or `labelledby` names the table; the types require one of them. One `role="status"` region stays
 mounted under the table: `loading` sets `aria-busy` and changes its text to `kit.table.loading`, and an empty `rows`
 changes it to `kit.table.empty` or your `empty` snippet, so both are announced politely. The `empty` snippet sits in
 that live region: keep it to short text and put actions (an add button) outside the table. With rows and not loading it

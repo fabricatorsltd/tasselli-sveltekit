@@ -85,6 +85,13 @@ describe('server rendering', () => {
     expect(render(Notice, { props: { kind: 'error', text: 'Failed' } }).body).toContain('role="alert"');
   });
 
+  it('writes a style attribute for a DataTable only when it has a template', () => {
+    const cell = createRawSnippet<[{ id: string }, { id: string }]>(() => ({ render: () => '<span>x</span>' }));
+    const table = { columns: [{ id: 'a', header: 'A' }, { id: 'b', header: 'B' }], rows: [{ id: '1' }], key: (row: { id: string }) => row.id, cell, label: 'T' };
+    expect(render(DataTable<{ id: string }>, { props: table }).body).not.toMatch(/\sstyle=/);
+    expect(render(DataTable<{ id: string }>, { props: { ...table, template: '2fr 1fr' } }).body).toContain('style="--kit-table-columns: 2fr 1fr; --kit-table-flow: row;"');
+  });
+
   it('renders CopyValue with its value, named buttons and an empty status region', () => {
     const { body } = render(CopyValue, { props: { name: 'the key', value: 'JBSW', download: { filename: 'key.txt', content: () => 'JBSW' } } });
     expect(body).toMatch(/<code[^>]*>JBSW<\/code>/);

@@ -49,12 +49,17 @@ describe('DataTable', () => {
     heading.remove();
   });
 
-  it('shares one grid template, equal columns by default, or the product template', () => {
-    const first = render(DataTable<Row>, { props: { columns, rows, key: (row: Row) => row.id, cell, label: 'People' } });
-    expect((first.container.querySelector('.kit-table') as HTMLElement).style.getPropertyValue('--kit-table-columns')).toBe('repeat(3, minmax(0, 1fr))');
-    first.unmount();
-    const second = render(DataTable<Row>, { props: { columns, rows, key: (row: Row) => row.id, cell, label: 'People', template: '2fr 1fr auto' } });
-    expect((second.container.querySelector('.kit-table') as HTMLElement).style.getPropertyValue('--kit-table-columns')).toBe('2fr 1fr auto');
+  it('writes the product template on the table, and no style at all for equal columns', async () => {
+    const table = { columns, rows, key: (row: Row) => row.id, cell, label: 'People' };
+    const { container, rerender } = render(DataTable<Row>, { props: table });
+    const root = container.querySelector('.kit-table') as HTMLElement;
+    expect(root.getAttribute('style')).toBeNull();
+    await rerender({ ...table, template: '2fr 1fr auto' });
+    expect(root.style.getPropertyValue('--kit-table-columns')).toBe('2fr 1fr auto');
+    await rerender({ ...table, template: '1fr auto' });
+    expect(root.style.getPropertyValue('--kit-table-columns')).toBe('1fr auto');
+    await rerender({ ...table, template: undefined });
+    expect(root.style.getPropertyValue('--kit-table-columns')).toBe('');
   });
 
   it('says so when it is empty and lets the product replace the message', () => {
