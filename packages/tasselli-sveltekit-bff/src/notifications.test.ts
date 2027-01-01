@@ -384,6 +384,16 @@ test('a product whose own routes lack the removal still starts: remove answers 4
   assert.strictEqual(fake.calls.length, 0);
 });
 
+test('any other route missing from the list of a product still fails at the start', () => {
+  const all = notificationRoutes();
+  const needed = all.filter((route) => !route.path.source.includes('remove'));
+  assert.strictEqual(needed.length, all.length - 1);
+  for (const missing of needed) {
+    const bff = createBff({ config, store: memoryContextStore(), routes: all.filter((route) => route !== missing) });
+    assert.throws(() => createNotifications(bff, { scope: () => 'a' }), TypeError, /notificationRoutes/, missing.path.source);
+  }
+});
+
 test('createNotifications checks its options and that the BFF accepts its upstream routes', () => {
   const store = memoryContextStore();
   const scope = () => 'a';
