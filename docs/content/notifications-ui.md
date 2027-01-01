@@ -72,7 +72,8 @@ It reads only the count (`GET /api/notifications/unread`) unless a list is on sc
 alone or inside the open bell) calls `showList()`, and the feed then reads the first page after each notice, keeping
 the pages loaded with "Load more" below it. While the page is hidden it reads nothing and catches up once when shown.
 `markRead(id)` shows the item read at once and puts it back when the BFF refuses; `markAllRead()` marks the scope;
-`remove(id)` takes the item out at once and, when the BFF refuses, puts it back in its place and reads the list again;
+`remove(id)` takes the item out at once and, when the BFF refuses, puts it back in its place and reads the list again, from
+the first page unless the refusal is `Notifications.Mandatory`, since any other failure may hide a removal that was made;
 `setScope(scope)` drops the items and watches the new scope; a write that settles after a scope change touches nothing
 of the new scope, and a failed mark reads the count again. A live source that refuses the scope (`signalrLive` without
 one) throws from `start()` or `setScope()` before anything changed. The state carries `items`, `unread`, `capped` (more than
@@ -146,7 +147,8 @@ Where one is missing every removal is refused, and the item comes back with the 
 The item goes at once, the unread count with it. Focus moves to the next item, else to the one before, else to the heading, and
 the `status` region says "Notification removed." once the host has answered. A mandatory notification that was not read
 yet is refused: it comes back with "This notification is required: read it first, then remove it.", and focus returns to it
-unless the person has moved on. When the last item shown goes and there are older ones, the list is read again.
+unless the person has moved on. After any other failure the list goes back to its first page; focus on an item that leaves with
+it moves to the heading. An answer that arrives after the scope or the person changed is not said. When the last item shown goes and there are older ones, the list is read again.
 
 ## NotificationPreferences
 
@@ -217,7 +219,7 @@ the product's preferences page, where `NotificationPreferences` shows the settin
 | `kit.notifications.remove` | Remove | `NotificationInbox` |
 | `kit.notifications.remove_label` | Remove {title} | `NotificationInbox` |
 | `kit.notifications.removed` | Notification removed. | `NotificationInbox` |
-| `kit.notifications.remove_failed` | The notification could not be removed. | `NotificationInbox`, for `Bff.RouteRejected` and `Notifications.NotFound` |
+| `kit.notifications.remove_failed` | The notification could not be removed. | `NotificationInbox`, for a 404 |
 | `kit.notifications.remove_unread` | This notification is required: read it first, then remove it. | `NotificationInbox`, for `Notifications.Mandatory` |
 | `kit.notifications.load_more` | Load more | `NotificationInbox` |
 | `kit.notifications.failed` | The notifications could not be loaded. | `NotificationInbox` |

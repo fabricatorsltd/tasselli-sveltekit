@@ -213,7 +213,7 @@ describe('NotificationInbox', () => {
     });
 
     it('says that one notification could not be removed when the host or the BFF does not know it', async () => {
-      for (const code of ['Notifications.NotFound', 'Bff.RouteRejected']) {
+      for (const code of ['Notifications.NotFound', 'Bff.RouteRejected', 'Backend.RequestFailed']) {
         document.body.innerHTML = '';
         const { user } = removable([entry(1)], () => ({ code, status: 404 }));
         await user.click(await removeButton(1));
@@ -229,6 +229,123 @@ describe('NotificationInbox', () => {
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(kitMessages['kit.error.network']));
       expect(screen.getAllByRole('listitem').map((row) => row.dataset.id)).toEqual([guid(1)]);
       expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
+    });
+
+    // Every text a live region of the inbox holds, in order.
+    function heard(role: 'alert' | 'status') {
+      const texts: string[] = [];
+      const region = screen.getByRole(role);
+      new MutationObserver(() => texts.push(region.textContent!)).observe(region, { childList: true, characterData: true, subtree: true });
+      return texts;
+    }
+
+    it('says only the reason of a refusal, not that the list is read again', async () => {
+      const { user, got } = removable([entry(2), entry(1)], () => ({ code: 'Notifications.Mandatory', status: 409 }));
+      await removeButton(2);
+      const status = heard('status');
+      await user.click(await removeButton(2));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).not.toBe(''));
+      await waitFor(() => expect(got).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.getByRole('status').textContent).toBe('');
+      expect(status.filter((text) => text !== '')).toEqual([]);
+    });
+
+    it('says each of two removals answered one after the other', async () => {
+      const settles: Array<() => void> = [];
+      const client: NotificationClient = {
+        get: async <T>() => structuredClone(page([entry(3), entry(2), entry(1)])) as T,
+        operation: () => new Promise<void>((resolve) => settles.push(resolve)),
+      };
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed: createNotificationFeed(client), removable: true } });
+      await user.click(await removeButton(3));
+      await user.click(await removeButton(2));
+      const status = screen.getByRole('status');
+      settles[0]!();
+      await waitFor(() => expect(status.textContent).toBe('Notification removed.'));
+      const texts = heard('status');
+      settles[1]!();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(status.textContent).toBe('Notification removed.');
+      expect(texts.length).toBeGreaterThan(0);
+    });
+
+    // An inbox whose write the test answers after the scope or the person changed.
+    async function late(action: RegExp) {
+      let signedIn: (value: boolean) => void = () => undefined;
+      let changes = 0;
+      let settle!: (error?: unknown) => void;
+      let items = [entry(2), entry(1)];
+      const client = {
+        get: async () => structuredClone(page(items)),
+        operation: () => new Promise<void>((resolve, reject) => (settle = (error) => (error ? reject(error) : resolve()))),
+        [Symbol.for('fabricatorsltd.tasselli-sveltekit-presentation.person')]: { changes: () => changes, watch: (listener: (value: boolean) => void) => ((signedIn = listener), () => undefined) },
+      } as unknown as NotificationClient;
+      const feed = createNotificationFeed(client, { scope: 'a' });
+      const stop = feed.start();
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed, removable: true } });
+      await user.click(await screen.findByRole('button', { name: action }));
+      return {
+        stop,
+        settle: async (error?: unknown) => {
+          settle(error);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        },
+        scope: () => ((items = [entry(4)]), feed.setScope('b')),
+        another: (is: boolean) => ((items = [entry(4)]), (changes += 1), signedIn(is)),
+      };
+    }
+    const silent = () => [screen.getByRole('alert').textContent, screen.getByRole('status').textContent];
+
+    it.each([
+      ['a removal', /^Remove .*Notice 2/],
+      ['a mark', /^Mark .*Notice 2/],
+      ['a mark of all', /^Mark all/],
+    ])('says nothing of %s answered after the scope or the person changed', async (_name, action) => {
+      for (const error of [{ code: 'Notifications.Mandatory', status: 409 }, { code: 'Bff.SignInRequired', status: 401 }, undefined]) {
+        for (const change of ['scope', 'person'] as const) {
+          document.body.innerHTML = '';
+          const { stop, settle, scope, another } = await late(action);
+          if (change === 'scope') scope();
+          else another(true);
+          await screen.findByText('Notice 4');
+          await settle(error);
+          expect(silent()).toEqual(['', '']);
+          stop();
+        }
+      }
+    });
+
+    it('asks a person whose removal answers 401 to sign in, also when the client saw the sign-out first, and not the next one', async () => {
+      for (const first of [false, true]) {
+        document.body.innerHTML = '';
+        const { stop, settle, another } = await late(/^Remove .*Notice 2/);
+        if (first) another(false);
+        await settle({ code: 'Bff.SignInRequired', status: 401 });
+        expect(silent()).toEqual(['Sign in to see your notifications.', '']);
+        another(true);
+        await screen.findByText('Notice 4');
+        expect(silent()).toEqual(['', '']);
+        stop();
+      }
+    });
+
+    it('hands the focus to the heading when the list read again drops the item that held it', async () => {
+      let refuse!: (error: unknown) => void;
+      const client: NotificationClient = {
+        get: async <T>(path: string) => structuredClone(path.includes('after=') ? page([entry(2), entry(1)]) : page([entry(4), entry(3)], { nextAfter: 'c1' })) as T,
+        operation: () => new Promise((_, reject) => (refuse = reject)),
+      };
+      const user = userEvent.setup();
+      render(NotificationInbox, { props: { feed: createNotificationFeed(client), removable: true } });
+      await user.click(await screen.findByRole('button', { name: 'Load more' }));
+      await user.click(await removeButton(2));
+      expect((document.activeElement as HTMLElement).dataset.id).toBe(guid(1));
+      refuse({ code: 'Bff.OutcomeUnknown', status: 503 });
+      await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Notifications' })));
     });
 
     it('does not say that there is nothing while the next page is read', async () => {

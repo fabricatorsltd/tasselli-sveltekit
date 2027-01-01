@@ -26,7 +26,36 @@
   let list = $state<HTMLElement>();
   let heading = $state<HTMLElement>();
 
-  $effect(() => feed.subscribe((next) => (current = next)));
+  // Counts the inboxes shown: another feed, or the same one emptied for another scope, another person or a sign-out. What
+  // was said of one is not said of the next.
+  let inbox = 0;
+  // Removals under way: the list read that follows a refusal is not news of its own.
+  let removing = $state(0);
+
+  $effect(() => {
+    let listed = false;
+    inbox += 1;
+    failure = undefined;
+    status = '';
+    return feed.subscribe((next) => {
+      if (next.listed !== listed) {
+        if (listed) inbox += 1;
+        listed = next.listed;
+        failure = undefined;
+        status = '';
+      }
+      current = next;
+    });
+  });
+  // An item that held the focus and left with a list read hands it to the heading, instead of dropping it to the page.
+  $effect.pre(() => {
+    void current.items;
+    const held = document.activeElement?.closest('[data-id]');
+    if (!held || !list?.contains(held)) return;
+    void tick().then(() => {
+      if (!held.isConnected && document.activeElement === document.body) heading?.focus();
+    });
+  });
 
   onMount(() => {
     origin = window.location.origin;
@@ -49,13 +78,15 @@
     return key ? ui.t(key) : read ? ui.t('kit.notifications.failed') : ui.errorMessage(error);
   };
   const codeOf = (error: unknown) => (typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined);
+  const statusOf = (error: unknown) => (typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined);
   const unreadMandatory = (error: unknown) => codeOf(error) === 'Notifications.Mandatory';
   // A removal is about one item: what these codes say of the whole inbox or of a setting does not fit it.
   const removalFailureOf = (error: unknown) => {
     const known = ui.known(error);
     if (known !== undefined) return known;
     if (unreadMandatory(error)) return ui.t('kit.notifications.remove_unread');
-    return ['Notifications.NotFound', 'Bff.RouteRejected'].includes(codeOf(error) as string) ? ui.t('kit.notifications.remove_failed') : failureOf(error);
+    // An older host has no such route and answers a bare 404.
+    return statusOf(error) === 404 ? ui.t('kit.notifications.remove_failed') : failureOf(error);
   };
   const readError = $derived(current.error === undefined ? '' : failureOf(current.error, true));
   const errorText = $derived(failure ? (failure.removal ? removalFailureOf : failureOf)(failure.error) : readError);
@@ -83,17 +114,29 @@
 
   const linkOf = (entry: NotificationItem) => (origin === undefined ? null : checkedNotificationLink(entry.link, origin, allowedOrigins));
 
+  // Whether what a write answered is about the inbox still shown. A 401 that the client already took for a sign-out emptied
+  // the feed without an error: it is said as long as nobody else's inbox is read.
+  const still = (at: number, error?: unknown) => at === inbox || (statusOf(error) === 401 && !current.listed && !current.loading && current.error === undefined);
+
+  // Said again when it is the text already there: the region is empty in between.
+  async function say(at: number, text: string) {
+    status = '';
+    await tick();
+    if (still(at)) status = text;
+  }
+
   // The button goes once the item is read: focus stays on the item instead of falling to the page.
   async function markRead(entry: NotificationItem) {
     failure = undefined;
     status = '';
+    const at = inbox;
     try {
       await feed.markRead(entry.id);
-      status = ui.t('kit.notifications.marked_read');
-      await tick();
+      if (!still(at)) return;
+      await say(at, ui.t('kit.notifications.marked_read'));
       itemElement(entry.id)?.focus();
     } catch (error) {
-      failure = { error };
+      if (still(at, error)) failure = { error };
     }
   }
 
@@ -104,6 +147,8 @@
     status = '';
     const index = current.items.findIndex((item) => item.id === entry.id);
     const neighbor = current.items[index + 1] ?? current.items[index - 1];
+    const at = inbox;
+    removing += 1;
     const removal = feed.remove(entry.id);
     // Awaited below, after the focus moved: until then a failure is nobody's.
     removal.catch(() => undefined);
@@ -112,11 +157,17 @@
     landing?.focus();
     try {
       await removal;
-      status = ui.t('kit.notifications.removed');
+      if (still(at)) await say(at, ui.t('kit.notifications.removed'));
     } catch (error) {
+      if (!still(at, error)) return;
+      failure = undefined;
+      await tick();
+      if (!still(at, error)) return;
       failure = { error, removal: entry.id };
       await tick();
       if (unreadMandatory(error) && document.activeElement === landing) itemElement(entry.id)?.focus();
+    } finally {
+      removing -= 1;
     }
   }
 
@@ -124,13 +175,14 @@
     if (current.unread === 0 && current.items.every((entry) => entry.read)) return;
     failure = undefined;
     status = '';
+    const at = inbox;
     try {
       await feed.markAllRead();
-      status = ui.t('kit.notifications.marked_all_read');
-      await tick();
+      if (!still(at)) return;
+      await say(at, ui.t('kit.notifications.marked_all_read'));
       heading?.focus();
     } catch (error) {
-      failure = { error };
+      if (still(at, error)) failure = { error };
     }
   }
 
@@ -211,7 +263,7 @@
     <div><Button aria-disabled={current.loading} onclick={() => (current.loading ? undefined : loadMore())}>{ui.t('kit.notifications.load_more')}</Button></div>
   {/if}
 
-  <Feedback class={refusedId === undefined ? undefined : 'kit-inbox__feedback--in-item'} error={errorText || undefined} status={status || (current.loading && current.listed ? ui.t('kit.notifications.loading') : undefined)} />
+  <Feedback class={refusedId === undefined ? undefined : 'kit-inbox__feedback--in-item'} error={errorText || undefined} status={status || (current.loading && current.listed && !failure && removing === 0 ? ui.t('kit.notifications.loading') : undefined)} />
   {#if errorText && !failure}<div><LinkButton onclick={retry}>{ui.t('kit.notifications.retry')}</LinkButton></div>{/if}
 </section>
 
