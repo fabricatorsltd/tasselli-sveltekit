@@ -178,10 +178,12 @@
     if (outcome === 'confirmed' || outcome === 'unknown' || outcome === 'spent') void tick().then(() => untrack(() => mounted) && heading?.focus());
   });
 
-  // A long wait is named once, when it begins: the line is a live region, and does not count down.
+  // A long wait is named once, when it begins: the line is a live region, and does not count down. It goes when the wait
+  // is over, which a page without JavaScript cannot tell.
+  const waited = $derived(failure?.wait !== undefined && mounted && remaining === 0);
   const waitText = $derived(longWaitText(ui.t, failure?.wait));
   const remainingText = $derived(longWaitText(ui.t, remaining * 1000));
-  const errorText = $derived(waitText !== undefined ? newerMessage(ui.t, 'kit.email_code.too_soon_wait', { time: waitText }) : failure ? (failure.key ? ui.t(failure.key) : ceremonyErrorMessage(ui, failure.error)) : '');
+  const errorText = $derived(waited ? '' : waitText !== undefined ? newerMessage(ui.t, 'kit.email_code.too_soon_wait', { time: waitText }) : failure ? (failure.key ? ui.t(failure.key) : ceremonyErrorMessage(ui, failure.error)) : '');
   const statusText = $derived(outcome === 'confirmed' ? ui.t('kit.email_code.confirmed') : pending ? ui.t('kit.confirm.working') : '');
   const resendLabel = $derived(
     outcome === 'start'

@@ -157,6 +157,17 @@ describe('EmailConfirmationCode', () => {
     await shown();
   });
 
+  it('takes the wait out of the message when it is over', async () => {
+    const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: requested().value as never };
+    vi.useFakeTimers();
+    mount(fakeClient(), { page, form: { step: 'request', error: { code: 'Authentication.AttemptsExceeded', status: 429, retryAfterSeconds: 120 } } });
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(alertText()).toBe('You can ask for a new code in 2 minutes.');
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(alertText()).toBe('');
+    expect(screen.getByRole('button', { name: 'Send a new code' }).getAttribute('aria-disabled')).toBe('false');
+  });
+
   it('does not stretch a short wait on a device with a wrong clock', async () => {
     const page = { csrf: 'c'.repeat(43), requestIds: { request: 'r'.repeat(43), code: 'q'.repeat(43) }, confirmation: requested().value as never };
     mount(fakeClient(), { page, form: { step: 'request', error: { code: 'Bff.ResendTooSoon', status: 429, retryAfterSeconds: 20, retryAt: Date.now() + 3_620_000 } } });
