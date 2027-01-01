@@ -164,6 +164,11 @@
       "svelte": "./dist/EmailConfirmation.svelte",
       "default": "./dist/EmailConfirmation.svelte"
     },
+    "./ChangePassword.svelte": {
+      "types": "./dist/ChangePassword.svelte.d.ts",
+      "svelte": "./dist/ChangePassword.svelte",
+      "default": "./dist/ChangePassword.svelte"
+    },
     "./LinkPassword.svelte": {
       "types": "./dist/LinkPassword.svelte.d.ts",
       "svelte": "./dist/LinkPassword.svelte",
@@ -265,6 +270,7 @@
       "./AccessibilityPanel.svelte": "workers-safe",
       "./link": "workers-safe",
       "./EmailConfirmation.svelte": "workers-safe",
+      "./ChangePassword.svelte": "workers-safe",
       "./LinkPassword.svelte": "workers-safe",
       "./EmailCodeInput.svelte": "workers-safe",
       "./EmailConfirmationCode.svelte": "workers-safe",

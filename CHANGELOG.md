@@ -32,6 +32,8 @@ older instance first, or update all of them to 0.10.0 and then to this version.
   [the button](docs/content/ui.md#button).
 - `@tasselli/sveltekit-ui`: `Field` takes `type="date"`, a native date input whose value is an ISO 8601 date. The new theme
   property `--kit-color-scheme` keeps its icon and calendar readable on a dark surface. See [the field](docs/content/ui.md#field).
+- `@tasselli/sveltekit-ui`: `/ChangePassword.svelte`, the form of a signed-in person who changes the password, a forced change
+  included. It asks for a second factor where the host wants one. See [the form](docs/content/ceremonies-ui.md#changepassword).
 
 ### Fixes
 

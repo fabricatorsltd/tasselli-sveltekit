@@ -3,6 +3,7 @@
 import type { ComponentProps } from 'svelte';
 import type Button from '@tasselli/sveltekit-ui/Button.svelte';
 import type { ButtonProps } from '@tasselli/sveltekit-ui/Button.svelte';
+import type ChangePassword from '@tasselli/sveltekit-ui/ChangePassword.svelte';
 import type ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
 import type { CopyValueProps } from '@tasselli/sveltekit-ui/CopyValue.svelte';
 import type { DataTableProps } from '@tasselli/sveltekit-ui/DataTable.svelte';
@@ -18,6 +19,8 @@ export const both: Props = { title: 'Delete?', action, typed: { phrase: 'acme' }
 export const primary: ComponentProps<typeof Button> = { tone: 'primary', type: 'submit', children: (() => {}) as unknown as ButtonProps['children'] };
 // @ts-expect-error a tone the Kit does not have
 export const loud: ButtonProps = { tone: 'loud', children: (() => {}) as unknown as ButtonProps['children'] };
+
+export const changePassword: ComponentProps<typeof ChangePassword> = { headingLevel: 1, onChanged: (result) => void (result.restrictionLifted satisfies boolean) };
 
 type Person = { id: string; name: string };
 type TableProps = DataTableProps<Person>;

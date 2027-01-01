@@ -3,6 +3,7 @@
   // (page.route), so the wire shapes are the BFF's. `?scene=` picks what the page shows.
   import { createClient } from '@tasselli/sveltekit-presentation/client';
   import AuthFlow from '@tasselli/sveltekit-ui/AuthFlow.svelte';
+  import ChangePassword from '@tasselli/sveltekit-ui/ChangePassword.svelte';
   import ConfirmDialog from '@tasselli/sveltekit-ui/ConfirmDialog.svelte';
   import CopyValue from '@tasselli/sveltekit-ui/CopyValue.svelte';
   import EmailConfirmation from '@tasselli/sveltekit-ui/EmailConfirmation.svelte';
@@ -45,6 +46,10 @@
       <output data-testid="result">{result}</output>
     {:else if scene === 'confirm-email'}
       <EmailConfirmation onConfirmed={() => (result = 'confirmed')} />
+      <output data-testid="result">{result}</output>
+    {:else if scene === 'change-password'}
+      <StepUpDialog />
+      <ChangePassword headingLevel={1} onChanged={({ restrictionLifted }) => (result = restrictionLifted ? 'lifted' : 'changed')} />
       <output data-testid="result">{result}</output>
     {:else if scene === 'security'}
       <StepUpDialog />

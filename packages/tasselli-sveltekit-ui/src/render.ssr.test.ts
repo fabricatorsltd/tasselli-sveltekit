@@ -5,6 +5,7 @@ import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
 import Button from './Button.svelte';
+import ChangePassword from './ChangePassword.svelte';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import CopyValue from './CopyValue.svelte';
 import DataTable from './DataTable.svelte';
@@ -171,6 +172,13 @@ describe('server rendering', () => {
     expect(body).not.toContain('x'.repeat(66));
     expect(body).toContain('role="alert"');
     expect(head).toContain('<meta name="referrer" content="no-referrer"');
+  });
+
+  it('renders ChangePassword for the server: its heading, and no form that would send a password before the page starts', () => {
+    const { body } = render(ChangePassword, { props: {} });
+    expect(body).toContain('Change your password');
+    expect(body).not.toContain('<form');
+    expect(body).toContain('role="alert"');
   });
 
   it('renders LinkPassword for the server: no form until the page reads its link, a message without JavaScript, no referrer', () => {

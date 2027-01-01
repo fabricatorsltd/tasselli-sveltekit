@@ -267,9 +267,9 @@ export interface AuthFlowProviderContext {
   disabled: boolean;
 }
 
-/** What the `passwordSuffix` snippet of `AuthFlow`, `StepUpDialog` and `LinkPassword` is given for each password field. */
+/** What the `passwordSuffix` snippet of `AuthFlow`, `StepUpDialog`, `LinkPassword` and `ChangePassword` is given for each password field. */
 export interface PasswordSuffixControl {
-  /** The field: `password` (sign-in and step-up) or `newPassword` (password reset, `LinkPassword`). */
+  /** The field: `password` (sign-in and step-up) `newPassword` (password reset, `LinkPassword`, `ChangePassword`) or `currentPassword` (`ChangePassword`). */
   name: string;
   /** The password shows as text. */
   visible: boolean;
@@ -430,6 +430,30 @@ export interface LinkPasswordProps {
   passwordSuffix?: Snippet<[PasswordSuffixControl]>;
   /** Content below, for example the way to sign in, or to ask for new instructions. */
   footer?: Snippet<[LinkPasswordContext]>;
+  class?: string;
+}
+
+/** What a password change did, as the host answers it. */
+export interface ChangePasswordResult {
+  /** The session could only change its password, and is now a full one. */
+  restrictionLifted: boolean;
+  /** The other sessions of the person ended. */
+  otherSessionsRevoked: boolean;
+}
+
+export interface ChangePasswordProps {
+  /** The BFF client. Default: the provider's `client`. */
+  client?: CeremonyClient;
+  /** The state the page already has, so that the server renders the right text. The component reads it again once mounted. */
+  initialState?: CeremonyAuthState | undefined;
+  /** The heading. Default `kit.change_password.title`. */
+  title?: string;
+  /** The level of the heading, 1 to 6. Default 2. */
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Called once the password is changed, for example to leave the page of a forced change. */
+  onChanged?: (result: ChangePasswordResult) => void;
+  /** Content after each password input, for example a show/hide button; `name` is `currentPassword` or `newPassword`. */
+  passwordSuffix?: Snippet<[PasswordSuffixControl]>;
   class?: string;
 }
 

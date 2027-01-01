@@ -411,7 +411,7 @@ In `Session` mode, the default, the host writes no such member, and nothing belo
   asked again. A 401 `AccountChangeProofRequired` on an enrollment's completion (the begin's proof grew older than
   `maximumAgeSeconds`) passes as it is: the enrollment starts again.
 
-`StepUpDialog` and `SecurityPanel` do this for the person (see
+`StepUpDialog`, `SecurityPanel` and `ChangePassword` do this for the person (see
 [ceremonies UI](ceremonies-ui.md#fresh-factor-for-account-changes)). A product's own password form, the forced
 change of a `passwordChangeRequired` session included, asks the step-up first with `accountChangeRequest` of
 `@tasselli/sveltekit-ui/stepup`, then sends the change. Tasselli lets a `passwordChangeRequired` session run a step-up

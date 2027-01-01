@@ -465,6 +465,37 @@ Behavior worth knowing:
   form stays.
 - Without JavaScript: the heading, the text and `kit.link_password.no_script` in `<noscript>`; no form.
 
+## ChangePassword
+
+The password form of a signed-in person: the current password and the new one, sent to the BFF's `/password/change`.
+
+```svelte
+<StepUpDialog />
+<ChangePassword onChanged={({ restrictionLifted }) => restrictionLifted && goto('/')} />
+```
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `client` | the provider's | The BFF client. |
+| `initialState` | none | The state the page already has. The component reads it again once mounted. |
+| `title`, `headingLevel` | `kit.change_password.title`, `2` | The heading. |
+| `onChanged(result)` | none | After the change: `restrictionLifted`, a forced change is over and the session is a full one; `otherSessionsRevoked`, the person's other sessions ended. |
+| `passwordSuffix(control)` | none | Content after each input, as in `StepUpDialog`; `name` is `currentPassword` or `newPassword`. |
+| `class` | none | On the section. |
+
+- **The current password is always asked**: Tasselli checks it in every session, one opened with a recovery code included. A
+  person who does not know it uses the reset of `AuthFlow`. Wrong, it reads `kit.change_password.wrong_current` on its field.
+- **A forced change** (`password.changeRequired` in the state) is the same form with a note above it. Show the component on the
+  page you send such a session to, and leave it from `onChanged`.
+- **A second factor** is asked through the provider's step-up handler, before anything is sent, where the host wants a fresh
+  one for account changes ([FreshFactor](#fresh-factor-for-account-changes)). Closing that dialog sends nothing and keeps what was typed.
+  In a recovery session this needs a factor the person still has.
+- The hint is the length rule of the state. Any other rule of the host is known from its refusal, 422
+  `Authentication.PasswordPolicy`, shown on the new password.
+- Both inputs are emptied after every attempt that was sent. When the answer does not arrive whole the text says that the
+  password may have changed.
+- An account without a password, and a page without a session, get a line of text and no form. Without JavaScript there is no form.
+
 ## SecurityPanel
 
 The person's sign-in methods in one place: the factors the state reports, the list from the BFF, adding an authenticator
@@ -637,8 +668,8 @@ A removal refused because the proving factor was added too recently (409 `Authen
 `kit.error.account_change_proof`; Cancel and Add start over. A Recovery session older than the current recovery codes
 is refused a removal with 403 `Authentication.SessionRestricted`, shown as a failure.
 
-The Kit has no password form, a forced one included. A product's own form asks first, then sends the change, and
-keeps the refusal path:
+`ChangePassword` does this for a password, a forced change included. A form of your own asks first, then sends the change,
+and keeps the refusal path:
 
 ```ts
 import { accountChangeRequest } from '@tasselli/sveltekit-ui/stepup';
@@ -804,8 +835,7 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
   never in `page.url`). That fixture runs on plain HTTP, which is not a secure context, so its confirmation POST is
   proven in `fixtures/ui-site` instead.
 - No step-up by recovery code and no login-provider link or unlink: the Kit's BFF has no route for them, and the
-  screens do not offer what the BFF cannot do. No password change screen, although the BFF serves `/password/change`;
-  the product builds its own, with `accountChangeRequest` for a host in `FreshFactor` mode. A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session
+  screens do not offer what the BFF cannot do. A step-up by provider (`StepUpDialog` with `reauthenticationProviders`) and the session
   list (`SecurityPanel`) are offered.
 - `AuthFlow` does not offer "keep me signed in" (`persistent` of `/login/password`) and has no registration screen:
   both are product decisions.
@@ -1203,4 +1233,13 @@ product translates them or overrides any of them through `UiProvider`'s `message
 | `kit.link_password.unknown` | We could not tell whether your password was saved. Try signing in with it; if that does not work, ask for new instructions. | `LinkPassword`: `Bff.OutcomeUnknown`, `Bff.ResponseInterrupted` |
 | `kit.link_password.missing` | This page needs the link from your email. Open the link from the email again, or ask for new instructions. | `LinkPassword`: no token in the address |
 | `kit.link_password.no_script` | This page needs JavaScript to set your password. Turn it on and open the link from the email again. | `LinkPassword`, in `<noscript>` |
+| `kit.change_password.title` | Change your password | `ChangePassword`, unless `title` is given |
+| `kit.change_password.current` | Current password | `ChangePassword` |
+| `kit.change_password.submit` | Change password | `ChangePassword` |
+| `kit.change_password.required` | Choose a new password before you go on. | `ChangePassword`: the state says `password.changeRequired` |
+| `kit.change_password.wrong_current` | The current password is not right. Try again. | `ChangePassword`: 400 `Authentication.InvalidCredentials` |
+| `kit.change_password.unknown` | We could not tell whether your password was changed. Try again; if your current password is refused, the new one is in use. | `ChangePassword`: the answer did not arrive whole |
+| `kit.change_password.done` | Your password is changed. | `ChangePassword` |
+| `kit.change_password.done_others` | Your password is changed. Your other devices were signed out. | `ChangePassword`: other sessions ended |
+| `kit.change_password.none` | This account has no password, so there is none to change. | `ChangePassword`: an account without a password |
 | `kit.auth.reset_refused` | Your password was not changed, and this link cannot be used again. Ask for new instructions. | `AuthFlow`: `Authentication.PasswordWriteRefused` on `reset-complete` |

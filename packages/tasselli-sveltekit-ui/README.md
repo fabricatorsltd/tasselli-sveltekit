@@ -2,7 +2,7 @@
 
 Customizable Svelte 5 primitives and ceremony screens for SvelteKit products: `Dialog`, `ConfirmDialog` (with Shift to
 skip and a step-up hook), `Button`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`, and on the BFF ceremonies `StepUpDialog`,
-`AuthFlow`, `EmailConfirmation`, `LinkPassword`, `SecurityPanel` and `AccessibilityPanel`, and on the BFF's notification
+`AuthFlow`, `EmailConfirmation`, `LinkPassword`, `ChangePassword`, `SecurityPanel` and `AccessibilityPanel`, and on the BFF's notification
 routes `NotificationBell`, `NotificationInbox` and `NotificationPreferences`, and on its webhook routes `WebhookSubscriptions`. Neutral by default: the theme is a table of `--kit-*` CSS
 custom properties, the copy is the reserved `kit` catalog namespace with product overrides, icons and error messages come
 from callbacks. No product concept, token, font or icon. Components render on the server and behave in the browser.
@@ -14,7 +14,7 @@ subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (
 - Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`,
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
   `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/EmailConfirmationCode.svelte`,
-  `/EmailCodeInput.svelte`, `/LinkPassword.svelte`,
+  `/EmailCodeInput.svelte`, `/LinkPassword.svelte`, `/ChangePassword.svelte`,
   `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, and `/UiProvider.svelte`, which passes copy, icons, the
   error-message callback, the step-up handler, the BFF client, the QR renderer and the toaster to everything below it.
 - `/context`, `/messages` (and `/messages/en.json` and `/messages/it.json`, the English and Italian `kit` catalogs; `/messages/it` exports the Italian one as `kitMessagesIt`), `/toast` (`createToaster`), `/confirm`

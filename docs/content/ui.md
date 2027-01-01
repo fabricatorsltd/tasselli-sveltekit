@@ -477,7 +477,7 @@ no room (never `display: none`), so an error that appears is a change of its tex
 set while the error exists. `required` sets the native attribute and
 adds a decorative `*`. Other native input attributes pass through (`autocomplete`, `inputmode`, `maxlength`,
 `pattern`, `disabled`, handlers). `suffix` is a snippet after the input (a reveal button for a password; `AuthFlow`,
-`StepUpDialog` and `LinkPassword` take `passwordSuffix` for theirs). `class` is on the root.
+`StepUpDialog`, `LinkPassword` and `ChangePassword` take `passwordSuffix` for theirs). `class` is on the root.
 
 ## Select
 
@@ -711,7 +711,7 @@ in the dialog itself (a `Notice`, or the `ConfirmDialog` error line), or raise t
 
 Every component accepts `class` on its root. The parts a product changes are snippets: `Dialog` (`children`, `footer`,
 `header`), `ConfirmDialog` (`trigger`, `children`), `Field` (`suffix`), `DataTable` (`cell`, `empty`), `Notice`
-(`children`, `actions`), `CopyValue` (`children`), and the password fields of `AuthFlow`, `StepUpDialog` and `LinkPassword` (`passwordSuffix`,
+(`children`, `actions`), `CopyValue` (`children`), and the password fields of `AuthFlow`, `StepUpDialog`, `LinkPassword` and `ChangePassword` (`passwordSuffix`,
 0.3.2).
 Types are exported from each component's module:
 `import type { DataColumn } from '@tasselli/sveltekit-ui/DataTable.svelte'`,
@@ -721,7 +721,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/ChangePassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |
