@@ -49,6 +49,9 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
 - `@tasselli/sveltekit-ui`: `NotificationInbox` and `NotificationBell` take `removable`, which offers to remove each
   notification, and the feed has `remove(id)`. Off by default, since it needs the Tasselli release after 0.40.0 and the new
   route. See [the button](docs/content/notifications-ui.md#remove-a-notification).
+- `@tasselli/sveltekit-ui`: `NotificationPreferences` has a push column when a type of the scope allows push. The names,
+  the button and the reason of a refused removal come from new keys `kit.notifications.*` of both catalogs; a product with a
+  catalog in another language adds them.
 
 ### Fixes
 

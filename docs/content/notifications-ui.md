@@ -154,7 +154,8 @@ The person's settings for one scope, saved one change at a time with `PUT` throu
 
 - a scope selector, shown when `GET /api/notifications/scopes` answers more than one scope;
 - a table of the types by channel: in the app on or off (a switch), by email right away, in the daily or weekly digest,
-  or off (a select). A mandatory type shows its values as text with "Required, cannot be turned off." and no control;
+  or off (a select), and push on or off (a switch). The push column is there only when a type of the scope allows push, which
+  needs the Tasselli release after 0.40.0, and its cell is empty for a type that does not. A mandatory type shows its values as text with "Required, cannot be turned off." and no control;
 - the digest switch, the hour (0 to 23) and the weekday, with the person's time zone shown under the hour. Digest
   saves go one at a time, each with the whole setting; an edit made meanwhile is sent after, and a refused last save
   puts back the setting the server holds.
@@ -189,7 +190,8 @@ the product's preferences page, where `NotificationPreferences` shows the settin
   0.4.0: `signalrLive` through the realtime relay against Tasselli's notification hub.
 - The notice method `inbox` is the name Tasselli 0.32's notification hub channel sends; a host with its own channel
   passes `method`.
-- On a 320 pixel screen the settings table fits, but a long email choice is cut inside its select.
+- On a 320 pixel screen the settings table fits, but a long email choice is cut inside its select. With the push column
+  each name takes a line of its own there, which leaves room for the English choices.
 
 ## Catalog keys
 
@@ -228,14 +230,18 @@ the product's preferences page, where `NotificationPreferences` shows the settin
 | `kit.notifications.column_type` | Notification | `NotificationPreferences` |
 | `kit.notifications.column_in_app` | In the app | `NotificationPreferences` |
 | `kit.notifications.column_mail` | By email | `NotificationPreferences` |
+| `kit.notifications.column_push` | Push | `NotificationPreferences` |
 | `kit.notifications.in_app_label` | {type} in the app | `NotificationPreferences` |
 | `kit.notifications.mail_label` | {type} by email | `NotificationPreferences` |
+| `kit.notifications.push_label` | {type} by push | `NotificationPreferences` |
 | `kit.notifications.in_app_on` | On | `NotificationPreferences` |
 | `kit.notifications.in_app_off` | Off | `NotificationPreferences` |
 | `kit.notifications.mail_immediate` | Right away | `NotificationPreferences` |
 | `kit.notifications.mail_daily` | Daily digest | `NotificationPreferences` |
 | `kit.notifications.mail_weekly` | Weekly digest | `NotificationPreferences` |
 | `kit.notifications.mail_off` | Off | `NotificationPreferences` |
+| `kit.notifications.push_on` | On | `NotificationPreferences` |
+| `kit.notifications.push_off` | Off | `NotificationPreferences` |
 | `kit.notifications.mandatory` | Required, cannot be turned off. | `NotificationPreferences` |
 | `kit.notifications.no_types` | There is nothing to set up here. | `NotificationPreferences` |
 | `kit.notifications.digest_title` | Digest | `NotificationPreferences` |

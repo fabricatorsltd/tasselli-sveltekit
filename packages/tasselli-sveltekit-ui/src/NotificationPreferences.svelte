@@ -2,15 +2,16 @@
   import './theme.css';
   import { onMount, untrack } from 'svelte';
   import { getUiContext } from './context.js';
-  import { notificationErrorKey, type NotificationClient, type NotificationPreferences, type NotificationScopeChoice, type NotificationSetting, type NotificationTypePreference } from './notifications.js';
+  import { notificationErrorKey, type NotificationChannel, type NotificationClient, type NotificationPreferences, type NotificationScopeChoice, type NotificationSetting, type NotificationTypePreference } from './notifications.js';
   import Feedback from './Feedback.svelte';
   import LinkButton from './LinkButton.svelte';
   import Select from './Select.svelte';
   import type { NotificationPreferencesProps } from './props.js';
 
   // The person's notification settings for one scope: the scope selector (when there is more than one), each type by
-  // channel (in the app on or off, by email right away, in the daily or weekly digest, or off; a mandatory type is
-  // shown with its values and why it cannot change), and the digest switch, hour and weekday in the person's time zone.
+  // channel (in the app on or off, by email right away, in the daily or weekly digest, or off, and push on or off where a
+  // type allows it; a mandatory type is shown with its values and why it cannot change), and the digest switch, hour and
+  // weekday in the person's time zone.
   // Each change is saved at once; a refused one is put back and explained.
   let { client, scope: initialScope, onScopeChange, timeZone = 'UTC', typeLabel, scopeLabel, headingLevel = 2, onChange, class: className }: NotificationPreferencesProps = $props();
 
@@ -133,9 +134,9 @@
     }
   }
 
-  function setChannel(entry: NotificationTypePreference, channel: 'inApp' | 'mail', setting: NotificationSetting) {
-    if (entry.mandatory || entry.channels[channel] === setting) return;
+  function setChannel(entry: NotificationTypePreference, channel: NotificationChannel, setting: NotificationSetting) {
     const previous = entry.channels[channel];
+    if (entry.mandatory || previous === undefined || previous === setting) return;
     // Sets the channel of this type from one value to another, unless a later edit already changed it.
     const move = (from: NotificationSetting, to: NotificationSetting) => (current: NotificationPreferences) => ({
       ...current,
@@ -201,6 +202,10 @@
     off: ui.t('kit.notifications.mail_off'),
   });
   const mailOptions = $derived(['immediate', 'daily', 'weekly', 'off'].map((value) => ({ value, label: mailNames[value]! })));
+  const withPush = $derived(typeof settings === 'object' && settings.types.some((entry) => entry.channels.push !== undefined));
+  // With push a narrow screen lays each row out as a grid, which takes the meaning of a table away in some browsers: the
+  // roles say it again.
+  const tableRole = <Role extends string>(role: Role) => (withPush ? role : undefined);
   const scopeOptions = $derived(scopes.map((choice) => ({ value: choice.scope, label: scopeLabel?.(choice) ?? choice.label })));
   const hourOptions = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: `${String(hour).padStart(2, '0')}:00` }));
   const weekdayOptions = $derived([
@@ -230,27 +235,29 @@
     {:else if settings.types.length === 0}
       <p class="kit-notify-prefs__hint">{ui.t('kit.notifications.no_types')}</p>
     {:else}
-      <table class="kit-notify-prefs__table">
-        <thead>
-          <tr>
-            <th scope="col">{ui.t('kit.notifications.column_type')}</th>
-            <th scope="col">{ui.t('kit.notifications.column_in_app')}</th>
-            <th scope="col">{ui.t('kit.notifications.column_mail')}</th>
+      <table class={['kit-notify-prefs__table', withPush && 'kit-notify-prefs__table--push']} role={tableRole('table')}>
+        <thead role={tableRole('rowgroup')}>
+          <tr role={tableRole('row')}>
+            <th scope="col" role={tableRole('columnheader')}>{ui.t('kit.notifications.column_type')}</th>
+            <th scope="col" role={tableRole('columnheader')}>{ui.t('kit.notifications.column_in_app')}</th>
+            <th scope="col" role={tableRole('columnheader')}>{ui.t('kit.notifications.column_mail')}</th>
+            {#if withPush}<th scope="col" role="columnheader">{ui.t('kit.notifications.column_push')}</th>{/if}
           </tr>
         </thead>
-        <tbody>
+        <tbody role={tableRole('rowgroup')}>
           {#each settings.types as entry (entry.type)}
             {@const name = nameOf(entry)}
-            <tr>
-              <th scope="row" class="kit-notify-prefs__type">
+            <tr role={tableRole('row')}>
+              <th scope="row" role={tableRole('rowheader')} class="kit-notify-prefs__type">
                 <span>{name}</span>
                 {#if entry.mandatory}<span class="kit-notify-prefs__hint">{ui.t('kit.notifications.mandatory')}</span>{/if}
               </th>
               {#if entry.mandatory}
-                <td>{entry.channels.inApp === 'off' ? ui.t('kit.notifications.in_app_off') : ui.t('kit.notifications.in_app_on')}</td>
-                <td>{mailNames[entry.channels.mail] ?? entry.channels.mail}</td>
+                <td role={tableRole('cell')}>{entry.channels.inApp === 'off' ? ui.t('kit.notifications.in_app_off') : ui.t('kit.notifications.in_app_on')}</td>
+                <td role={tableRole('cell')}>{mailNames[entry.channels.mail] ?? entry.channels.mail}</td>
+                {#if withPush}<td role="cell">{entry.channels.push && ui.t(entry.channels.push === 'off' ? 'kit.notifications.push_off' : 'kit.notifications.push_on')}</td>{/if}
               {:else}
-                <td>
+                <td role={tableRole('cell')}>
                   <input
                     type="checkbox"
                     role="switch"
@@ -260,9 +267,23 @@
                     onchange={(event) => setChannel(entry, 'inApp', event.currentTarget.checked ? 'on' : 'off')}
                   />
                 </td>
-                <td>
+                <td role={tableRole('cell')}>
                   <Select label={ui.t('kit.notifications.mail_label', { type: name })} hideLabel size="small" options={mailOptions} value={entry.channels.mail} onchange={(value) => setChannel(entry, 'mail', value as NotificationSetting)} />
                 </td>
+                {#if withPush}
+                  <td role="cell">
+                    {#if entry.channels.push}
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        class="kit-notify-prefs__switch"
+                        checked={entry.channels.push !== 'off'}
+                        aria-label={ui.t('kit.notifications.push_label', { type: name })}
+                        onchange={(event) => setChannel(entry, 'push', event.currentTarget.checked ? 'on' : 'off')}
+                      />
+                    {/if}
+                  </td>
+                {/if}
               {/if}
             </tr>
           {/each}
@@ -375,6 +396,30 @@
     .kit-notify-prefs__table th,
     .kit-notify-prefs__table td {
       padding-inline: var(--kit-space-1);
+    }
+    /* With a third channel the name takes a line of its own, or the email choice would have no room. */
+    .kit-notify-prefs__table--push,
+    .kit-notify-prefs__table--push thead,
+    .kit-notify-prefs__table--push tbody {
+      display: block;
+    }
+    .kit-notify-prefs__table--push tr {
+      display: grid;
+      grid-template-columns: 4.75rem minmax(0, 1fr) 4.75rem;
+      align-items: center;
+      padding-block: var(--kit-space-2);
+      border-block-end: var(--kit-border-width) solid var(--kit-color-border);
+    }
+    .kit-notify-prefs__table--push th,
+    .kit-notify-prefs__table--push td {
+      padding-block: var(--kit-space-1);
+      border: 0;
+    }
+    .kit-notify-prefs__table--push th:first-child {
+      grid-column: 1 / -1;
+    }
+    .kit-notify-prefs__table--push td {
+      font-size: var(--kit-font-size-small);
     }
   }
 </style>

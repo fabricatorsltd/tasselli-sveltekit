@@ -140,6 +140,26 @@ test('the open inbox and the settings stay inside a narrow screen', async ({ pag
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test('with push the settings stay a table on a narrow screen, with room for the email choice', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const [comment, security] = settings.types;
+  const types = [{ ...comment, channels: { ...comment!.channels, push: 'on' } }, { ...comment, type: 'app.report-ready' }, { ...security, channels: { ...security!.channels, push: 'on' } }];
+  const seen = await open(page, { unread: 0, capped: false }, '', { 'GET /notifications/preferences': { body: { ...settings, types } } });
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader')).toHaveText(['Notification', 'In the app', 'By email', 'Push']);
+  await expect(table.getByRole('row')).toHaveCount(4);
+  await expect(table.getByRole('row').nth(3).getByRole('cell')).toHaveText(['On', 'Off', 'On']);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  const mail = (await table.getByRole('combobox', { name: 'app.comment by email' }).boundingBox())!;
+  const push = table.getByRole('switch', { name: 'app.comment by push' });
+  // The longest English choice needs 138 pixels.
+  expect(mail.width).toBeGreaterThanOrEqual(138);
+  expect(mail.x + mail.width).toBeLessThanOrEqual((await push.boundingBox())!.x);
+  await push.press('Space');
+  await expect.poll(() => seen.filter((call) => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/notifications/preferences/app.comment', body: { channel: 'push', setting: 'off' } }]);
+});
+
 test('the settings save a channel and the digest with PUT through the client, the mandatory row locked', async ({ page }) => {
   const seen = await open(page, { unread: 0, capped: false });
   const table = page.getByRole('table');

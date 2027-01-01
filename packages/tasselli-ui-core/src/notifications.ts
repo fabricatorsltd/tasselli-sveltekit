@@ -26,13 +26,14 @@ export interface NotificationPage {
 }
 
 export type NotificationSetting = 'on' | 'off' | 'immediate' | 'daily' | 'weekly';
-export type NotificationChannel = 'inApp' | 'mail';
+export type NotificationChannel = 'inApp' | 'mail' | 'push';
 
 export interface NotificationTypePreference {
   type: string;
   category: string | null;
   mandatory: boolean;
-  channels: { inApp: NotificationSetting; mail: NotificationSetting };
+  /** `push` is there only for a type that allows it, from the Tasselli release after 0.40.0. */
+  channels: { inApp: NotificationSetting; mail: NotificationSetting; push?: 'on' | 'off' };
 }
 
 export interface NotificationPreferences {

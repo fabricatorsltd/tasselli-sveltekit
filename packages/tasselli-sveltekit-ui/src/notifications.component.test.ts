@@ -531,6 +531,50 @@ describe('NotificationPreferences', () => {
     expect(screen.queryByRole('alert')?.textContent ?? '').toBe('');
   });
 
+  describe('push', () => {
+    const withPush = (): Preferences => ({
+      ...settings(),
+      types: [
+        { type: 'app.comment', category: 'work', mandatory: false, channels: { inApp: 'on', mail: 'immediate', push: 'on' } },
+        { type: 'app.report', category: 'work', mandatory: false, channels: { inApp: 'on', mail: 'daily' } },
+        { type: 'app.alarm', category: null, mandatory: true, channels: { inApp: 'on', mail: 'immediate', push: 'off' } },
+      ],
+    });
+    const reads = { '/api/notifications/preferences': withPush() };
+
+    it('has a column once a type allows it, a switch only for such a type, and the value of a mandatory one as text', async () => {
+      mount({}, undefined, reads);
+      const rows = within(await screen.findByRole('table')).getAllByRole('row');
+      expect(within(rows[0]!).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Notification', 'In the app', 'By email', 'Push']);
+      expect((within(rows[1]!).getByRole('switch', { name: 'Comments by push' }) as HTMLInputElement).checked).toBe(true);
+      expect(within(rows[2]!).getAllByRole('switch')).toHaveLength(1);
+      expect(within(rows[2]!).getAllByRole('cell')[2]!.textContent!.trim()).toBe('');
+      expect(within(rows[3]!).queryByRole('switch')).toBeNull();
+      expect(within(rows[3]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['On', 'Right away', 'Off']);
+    });
+
+    it('saves it as on or off, and puts a refused change back', async () => {
+      let refused = false;
+      const { user, calls } = mount({}, () => (refused ? { code: 'Notifications.InvalidSetting', status: 400 } : undefined), reads);
+      const toggle = (await screen.findByRole('switch', { name: 'Comments by push' })) as HTMLInputElement;
+      await user.click(toggle);
+      expect(calls).toEqual([{ path: '/notifications/preferences/app.comment?scope=team%3A1', body: { channel: 'push', setting: 'off' }, method: 'PUT' }]);
+      await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'));
+      refused = true;
+      await user.click(toggle);
+      expect(await screen.findByText('That choice is not available for this notification.')).toBeTruthy();
+      expect(toggle.checked).toBe(false);
+    });
+
+    it('speaks Italian with the Italian catalog', async () => {
+      const fake = fakeClient({ ...reads, '/api/notifications/scopes': scopes });
+      render(NotificationHost, { props: { config: { ...italian, client: fake.client as never }, preferences: {} } });
+      expect(await screen.findByRole('switch', { name: 'app.comment con notifica push' })).toBeTruthy();
+      expect(screen.getByRole('columnheader', { name: 'Push' })).toBeTruthy();
+      expect(screen.getByRole('cell', { name: 'Disattivata' })).toBeTruthy();
+    });
+  });
+
   it('describes the digest switch with its help text', async () => {
     mount();
     const toggle = await screen.findByRole('switch', { name: 'Send digests' });
