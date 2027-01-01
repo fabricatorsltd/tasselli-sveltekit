@@ -276,9 +276,13 @@ describe('NotificationInbox', () => {
       let signedIn: (value: boolean) => void = () => undefined;
       let changes = 0;
       let settle!: (error?: unknown) => void;
+      let broken = false;
       let items = [entry(2), entry(1)];
       const client = {
-        get: async () => structuredClone(page(items)),
+        get: async () => {
+          if (broken) throw { code: 'Bff.Unavailable', status: 503 };
+          return structuredClone(page(items));
+        },
         operation: () => new Promise<void>((resolve, reject) => (settle = (error) => (error ? reject(error) : resolve()))),
         [Symbol.for('fabricatorsltd.tasselli-sveltekit-presentation.person')]: { changes: () => changes, watch: (listener: (value: boolean) => void) => ((signedIn = listener), () => undefined) },
       } as unknown as NotificationClient;
@@ -295,6 +299,7 @@ describe('NotificationInbox', () => {
         },
         scope: () => ((items = [entry(4)]), feed.setScope('b')),
         another: (is: boolean) => ((items = [entry(4)]), (changes += 1), signedIn(is)),
+        breaks: () => (broken = true),
       };
     }
     const silent = () => [screen.getByRole('alert').textContent, screen.getByRole('status').textContent];
@@ -330,6 +335,17 @@ describe('NotificationInbox', () => {
         expect(silent()).toEqual(['', '']);
         stop();
       }
+    });
+
+    it('says that the list of the next person could not load, not that they must sign in', async () => {
+      const { stop, settle, another, breaks } = await late(/^Remove .*Notice 2/);
+      another(false);
+      await settle({ code: 'Bff.SignInRequired', status: 401 });
+      breaks();
+      another(true);
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+      expect(silent()).toEqual(['The notifications could not be loaded.', '']);
+      stop();
     });
 
     it('hands the focus to the heading when the list read again drops the item that held it', async () => {

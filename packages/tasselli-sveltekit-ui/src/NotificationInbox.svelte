@@ -44,6 +44,8 @@
         failure = undefined;
         status = '';
       }
+      // The list of the next person is read: a sign-in asked for before is over, also when this read fails.
+      if (next.loading && !next.listed) failure = undefined;
       current = next;
     });
   });
