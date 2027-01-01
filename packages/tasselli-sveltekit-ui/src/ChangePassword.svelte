@@ -96,7 +96,7 @@
     failure = undefined;
     const handler = ui.stepUp;
     const body = { ...values };
-    const forced = identity?.password?.changeRequired === true;
+    const forced = identity?.password?.changeRequired === true ? identity.session.id : undefined;
     let sent = false;
     await tick();
     try {
@@ -119,8 +119,9 @@
       if (isOutcomeUnknown(error)) {
         await refresh();
         if (destroyed) return;
-        // The answer was lost, but the session no longer has to change its password: the change was made.
-        if (forced && identity?.password?.changeRequired === false) done = { restrictionLifted: true, otherSessionsRevoked: false };
+        // The answer was lost, but the same session no longer has to change its password: the change was made. The host
+        // lifts the restriction after that, so the session can still be a restricted one.
+        if (forced !== undefined && identity?.session.id === forced && identity.password?.changeRequired === false) done = { restrictionLifted: identity.session.restriction == null, otherSessionsRevoked: false };
       }
       if (!done) failure = { error };
       await tick();

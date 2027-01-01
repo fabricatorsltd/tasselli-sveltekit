@@ -7,7 +7,7 @@ import type { KitMessageKey } from './messages.js';
 export interface CeremonyIdentity {
   userId: string;
   /** `endsAt` (Tasselli 0.40): the instant after which the host refuses the session; `serverTime` is the clock to compare it with. */
-  session: { id: string; assurance: string; endsAt?: string };
+  session: { id: string; assurance: string; endsAt?: string; /** What the session may do alone, such as a forced password change; null or absent for a full one. */ restriction?: { kind: string } | null };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
   /** `factorElsewhere` (Tasselli 0.35): the one factor is a device key of another client, a native app, so the panel offers no enrollment. */

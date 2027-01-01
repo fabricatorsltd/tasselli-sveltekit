@@ -93,17 +93,28 @@ describe('ChangePassword', () => {
   const forcedState = (changeRequired: boolean) => authenticated({ password: { changeRequired, policy: { minimumLength: 12, maximumLength: 128, minimumCharacterClasses: 0 } } });
   const lost = failure('Bff.ResponseInterrupted', { status: 502 });
 
-  it('counts a forced change as done when its answer is lost and the session no longer has to change', async () => {
-    for (const lifted of [true, false]) {
+  it('counts a forced change as done when its answer is lost and the same session no longer has to change', async () => {
+    const after = (changeRequired: boolean, id = 's1', restriction: { kind: string } | null = null) => {
+      const state = forcedState(changeRequired) as Extract<ReturnType<typeof forcedState>, { status: 'authenticated' }>;
+      return { ...state, identity: { ...state.identity, session: { id, assurance: 'primary', restriction } } };
+    };
+    for (const [state, lifted] of [
+      [after(false), true],
+      // The host lifts the restriction after the change.
+      [after(false, 's1', { kind: 'passwordChangeRequired' }), false],
+      [after(true), undefined],
+      // Another person signed in from another tab.
+      [after(false, 's2'), undefined],
+    ] as const) {
       document.body.innerHTML = '';
-      const client: FakeClient = fakeClient({ '/password/change': () => (client.setState(forcedState(!lifted)), Promise.reject(lost)) }, forcedState(true));
+      const client: FakeClient = fakeClient({ '/password/change': () => (client.setState(state), Promise.reject(lost)) }, after(true));
       const onChanged = vi.fn();
       const { send } = await mount(client, { onChanged });
       await send();
-      if (lifted) await waitFor(() => expect(status()).toBe('Your password is changed.'));
-      else await waitFor(() => expect(alertText()).toContain('We could not tell'));
-      expect(onChanged.mock.calls).toEqual(lifted ? [[{ restrictionLifted: true, otherSessionsRevoked: false }]] : []);
-      if (lifted) expect(alertText()).toBe('');
+      if (lifted === undefined) await waitFor(() => expect(alertText()).toContain('We could not tell'));
+      else await waitFor(() => expect(status()).toBe('Your password is changed.'));
+      expect(onChanged.mock.calls).toEqual(lifted === undefined ? [] : [[{ restrictionLifted: lifted, otherSessionsRevoked: false }]]);
+      if (lifted !== undefined) expect(alertText()).toBe('');
     }
   });
 
