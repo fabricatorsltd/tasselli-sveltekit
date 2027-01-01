@@ -224,6 +224,11 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
   // The cursor of the page after the items, and whether a load more read past the first page.
   let after: string | null = null;
   let deep = false;
+  // A removal failed without saying whether it was made: the next list read replaces every page, not only the first.
+  let doubtful = false;
+  // The ids as they stood before the first of the removals in flight: no list answer is taken meanwhile, so an item that
+  // comes back finds its place here, the others that left included.
+  let order: string[] | undefined;
 
   const set = (next: Partial<NotificationFeedState>) => {
     state = { ...state, ...next };
@@ -239,6 +244,8 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     generation += 1;
     after = null;
     deep = false;
+    doubtful = false;
+    order = undefined;
     inflight = 0;
     behind = false;
     moreBehind = false;
@@ -325,12 +332,13 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
       const oldest = Date.parse(answer.items.at(-1)?.createdAt ?? '');
       // Older pages stay only under a first page that still holds one of the items: with none in common they may be
       // of another inbox, or leave a gap.
-      const keep = deep && answer.nextAfter !== null && Number.isFinite(oldest) && state.items.some((item) => fresh.has(item.id));
+      const keep = deep && !doubtful && answer.nextAfter !== null && Number.isFinite(oldest) && state.items.some((item) => fresh.has(item.id));
       const kept = keep ? state.items.filter((item) => !fresh.has(item.id) && Date.parse(item.createdAt) <= oldest) : [];
       if (!keep) {
         deep = false;
         after = answer.nextAfter;
       }
+      doubtful = false;
       set({
         items: [...answer.items, ...kept],
         unread: answer.unread,
@@ -376,6 +384,7 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     if (at !== generation) return;
     inflight -= 1;
     writes += 1;
+    if (inflight === 0) order = undefined;
     if (inflight > 0 || !(behind || moreBehind)) return;
     const more = moreBehind && viewers > 0;
     behind = false;
@@ -490,11 +499,9 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
     async remove(id) {
       changed();
       const at = generation;
-      const index = state.items.findIndex((item) => item.id === id);
-      const before = state.items[index];
+      const before = state.items.find((item) => item.id === id);
       const counted = before && !before.read ? 1 : 0;
-      // The items below it say where it goes back, whatever else left the list meanwhile.
-      const below = new Set(state.items.slice(index + 1).map((item) => item.id));
+      const places = (order ??= state.items.map((item) => item.id));
       if (before) set({ items: state.items.filter((item) => item.id !== id), unread: Math.max(0, state.unread - counted) });
       inflight += 1;
       try {
@@ -507,11 +514,13 @@ export function createNotificationFeed(client: NotificationClient, options: Noti
         if (at === generation && unauthorized(error)) forget({ scope: state.scope, error });
         else if (at === generation) {
           if (before) {
-            const next = state.items.findIndex((item) => below.has(item.id));
+            const next = state.items.findIndex((item) => places.indexOf(item.id) > places.indexOf(id));
             const place = next === -1 ? state.items.length : next;
             set({ items: [...state.items.slice(0, place), before, ...state.items.slice(place)], unread: state.unread + counted });
           }
-          // A lost answer may hide a removal that was made: the BFF says what the inbox holds.
+          // Only a mandatory item is surely still there. Any other failure may hide a removal that was made, or an item that
+          // is gone: the BFF says what the inbox holds.
+          if ((error as { code?: unknown } | null)?.code !== 'Notifications.Mandatory') doubtful = true;
           behind = true;
         }
         ended(at);

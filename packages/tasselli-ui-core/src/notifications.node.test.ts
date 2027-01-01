@@ -362,6 +362,60 @@ describe('createNotificationFeed', () => {
     expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
   });
 
+  // Two pages of two: 4 and 3 on the first, 2 and 1 on the second, 3 shown as read.
+  async function twoPages() {
+    const made = await removing([entry(4), entry(3, { read: true })], 'c1');
+    const more = made.feed.loadMore();
+    made.reads[1]!.answer([entry(2), entry(1)]);
+    await more;
+    return made;
+  }
+
+  it.each([
+    ['a lost answer', { code: 'Bff.OutcomeUnknown', status: 503 }],
+    ['a 404', { code: 'Notifications.NotFound', status: 404 }],
+  ])('after %s the list read again replaces every page, so a removal that was made is not shown nor counted twice', async (_name, failure) => {
+    const { feed, reads, removals, shown } = await twoPages();
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 2', 'Notice 1']);
+    const removal = feed.remove(guid(2));
+    removals[0]!.settle(failure);
+    await expect(removal).rejects.toBe(failure);
+    await vi.runAllTimersAsync();
+    expect(reads).toHaveLength(3);
+    // The host holds 4, 3 and 1: two are unread.
+    reads[2]!.answer([entry(4), entry(3, { read: true })], 'c9');
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 4', 'Notice 3']);
+    expect(feed.current()).toMatchObject({ unread: 1, more: true });
+    const more = feed.loadMore();
+    expect(reads[3]!.path).toContain('after=c9');
+    reads[3]!.answer([entry(1)]);
+    await more;
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
+    // The pages loaded after that stay below the next first page, as always.
+    void feed.refresh();
+    reads[4]!.answer([entry(4), entry(3, { read: true })], 'c9');
+    await vi.runAllTimersAsync();
+    expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 1']);
+  });
+
+  it('puts two mandatory items of a later page back in their order, whichever is refused first, and keeps the page', async () => {
+    const refused = { code: 'Notifications.Mandatory', status: 409 };
+    for (const [first, second] of [[1, 2], [2, 1]] as const) {
+      for (const answered of [[0, 1], [1, 0]] as const) {
+        const { feed, reads, removals, shown } = await twoPages();
+        const both = [feed.remove(guid(first)), feed.remove(guid(second))];
+        for (const removal of both) removal.catch(() => undefined);
+        for (const index of answered) removals[index]!.settle(refused);
+        await Promise.allSettled(both);
+        expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 2', 'Notice 1']);
+        reads[2]!.answer([entry(4), entry(3, { read: true })], 'c9');
+        await vi.runAllTimersAsync();
+        expect(shown()).toEqual(['Notice 4', 'Notice 3', 'Notice 2', 'Notice 1']);
+      }
+    }
+  });
+
   it('does not bring a removed item back with a list answer from before the removal', async () => {
     const { feed, reads, removals, shown } = await removing([entry(2), entry(1)]);
     void feed.refresh();
