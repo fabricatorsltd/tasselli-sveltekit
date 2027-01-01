@@ -5,9 +5,10 @@ breaking minor release carries a migration note.
 
 ## Unreleased
 
-**Migration:** from 0.10.0 there are two things to check. The host of `Toast` is now `role="region"` with the name "Messages", so a
+**Migration:** from 0.10.0 there are two things to check, the second in TypeScript only. The host of `Toast` is now `role="region"` with the name "Messages", so a
 test or a style that finds it by role `group` or by the name "Notifications" has to change. `NotificationChannel` gains
-`push`: handle it where your code switches over that type. From 0.9 or earlier, never let an older instance run
+`push`, and `Notifications` and `NotificationFeed` gain `remove`: handle the channel where your code switches over that type,
+and add the method to a stand-in of your own. From 0.9 or earlier, never let an older instance run
 beside this version: it cannot open a context this version wrote, takes the browser for a new visitor, and that person signs in
 again. Stop every older instance first, or update all of them to 0.10.0 and then to this version.
 

@@ -240,7 +240,8 @@ when another process changes the session.
   `MapTasselliNotifications` (`list`, `unread`, `scopes`, `read`, `remove`, `readAll`, `preferences`, `setPreference`,
   `setDigest`), through the sealed session. `scope(event, context)` names the scope of each request (null answers
   404), writes need the CSRF token and a link that is neither a local path nor on an allowlisted https origin reaches
-  the browser as null. Pass `notificationRoutes()` in `createBff({ routes })`. `stream: { enabled: true }` adds
+  the browser as null. `remove` and the preference channel `push` need the Tasselli release after 0.40.0. Pass
+  `notificationRoutes()` in `createBff({ routes })`. `stream: { enabled: true }` adds
   `stream`, a server-sent event fallback of the notification hub.
 - `createUnsubscribeWorker({ config })`: the one-click unsubscribe forwarder for notification mails as a Worker
   module, outside SvelteKit, whose origin check refuses a mailbox provider's form POST. It forwards only the token and
