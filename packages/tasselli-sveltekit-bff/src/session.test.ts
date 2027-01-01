@@ -2733,9 +2733,11 @@ test('a refresh cookie that lapses while the call waits for the lock ends the se
       },
     ],
   });
+  // Long enough for both calls to start before it, also on a busy machine.
+  const lapse = Date.now() + 1000;
   await run(async (context) => {
     signedInJar(context, Date.now() - 1);
-    context.cookies[`${prefix}refresh`]!.expiresAt = Date.now() + 40;
+    context.cookies[`${prefix}refresh`]!.expiresAt = lapse;
   });
   const [binder, reader] = loads(2).loads;
   const binding = layer.withContext(binder!, async (context) => {
@@ -2744,7 +2746,7 @@ test('a refresh cookie that lapses while the call waits for the lock ends the se
   });
   await gate.arrived;
   const read = layer.withContext(reader!, (context) => session.authenticatedUpstream(reader!, context, '/orders'));
-  await pause(60);
+  while (Date.now() <= lapse) await pause(20);
   gate.release();
   await binding;
   const error = await rejected(read);
