@@ -25,7 +25,7 @@
       border-color var(--kit-duration) var(--kit-easing);
   }
   .kit-button--small {
-    min-height: 2rem;
+    min-height: var(--kit-control-height-small);
     padding: 0 var(--kit-space-3);
     font-size: var(--kit-font-size-small);
   }

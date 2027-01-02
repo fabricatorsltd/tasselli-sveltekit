@@ -79,6 +79,20 @@ describe('DataTable', () => {
     expect(screen.queryByText('Nothing to show.')).toBeNull();
   });
 
+  it('marks the rows the product names and leaves the others as they are', () => {
+    const rowProps = (row: Row) => (row.id === '2' ? { class: 'late', 'aria-current': 'true' as const, 'data-state': 'late' } : undefined);
+    render(DataTable<Row>, { props: { columns, rows, key: (row: Row) => row.id, cell, label: 'People', rowProps } });
+    const [head, ada, grace] = screen.getAllByRole('row');
+    for (const row of [head!, ada!]) {
+      expect(row.getAttribute('aria-current')).toBeNull();
+      expect(row.classList.contains('late')).toBe(false);
+    }
+    expect(grace!.getAttribute('aria-current')).toBe('true');
+    expect(grace!.dataset.state).toBe('late');
+    expect(grace!.classList.contains('kit-table__row')).toBe(true);
+    expect(grace!.classList.contains('late')).toBe(true);
+  });
+
   it('accepts a class on its root', () => {
     const { container } = render(DataTable<Row>, { props: { columns, rows, key: (row: Row) => row.id, cell, label: 'People', class: 'mine' } });
     expect(container.querySelector('.kit-table')?.classList.contains('mine')).toBe(true);

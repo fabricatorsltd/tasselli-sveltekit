@@ -6,6 +6,9 @@
  * --kit-color-link is unset (initial): each use falls back to the accent in force where the link is, so an accent set on a
  * wrapper reaches its links too. A var() here would fix the links to the accent of :root.
  *
+ * --kit-dialog-radius and --kit-notice-border-color are unset for the same reason: a dialog takes --kit-radius, and a notice
+ * the color of its text.
+ *
  * Not defined here, only read: --font-sans and --text-scale belong to the accessibility preferences.
  */
 :where(:root) {
@@ -49,10 +52,13 @@
 
   --kit-radius: 0.5rem;
   --kit-radius-small: 0.25rem;
+  --kit-dialog-radius: initial;
+  --kit-notice-border-color: initial;
   --kit-border-width: 1px;
   --kit-focus-width: 2px;
   --kit-focus-offset: 2px;
   --kit-control-height: 2.5rem;
+  --kit-control-height-small: 2rem;
   --kit-shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.2);
 
   --kit-duration: 150ms;

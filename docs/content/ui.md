@@ -1,7 +1,7 @@
 # Build screens with the UI primitives
 
 `@tasselli/sveltekit-ui` holds the Svelte 5 primitives every product screen needs: `Dialog`,
-`ConfirmDialog`, `Button`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`. They carry no product concept, no brand and no
+`ConfirmDialog`, `Button`, `Icon`, `Field`, `DataTable`, `Toast`, `Select`, `Notice`, `SessionEndNotice` and `CopyValue`. They carry no product concept, no brand and no
 copy of their own: the theme is a table of CSS custom properties with neutral defaults, the text is the reserved `kit`
 catalog namespace with product overrides, and icons and error messages come from callbacks the product passes. The
 ceremony screens (step-up, sign-in, security and accessibility panels) have [their own guide](ceremonies-ui.md);
@@ -210,11 +210,14 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-space-4` | `1rem` | same | Large gap |
 | `--kit-space-5` | `1.5rem` | same | Dialog padding |
 | `--kit-radius` | `0.5rem` | same | Dialogs, controls, notices |
+| `--kit-dialog-radius` | `initial` | same | Corners of a dialog; unset, they take `--kit-radius` |
+| `--kit-notice-border-color` | `initial` | same | Border of a notice, of every kind; unset, it takes the color of the text |
 | `--kit-radius-small` | `0.25rem` | same | Hint bubble |
 | `--kit-border-width` | `1px` | same | Control and notice borders (2px under more contrast) |
 | `--kit-focus-width` | `2px` | same | Focus ring width (3px under more contrast) |
 | `--kit-focus-offset` | `2px` | same | Focus ring offset |
 | `--kit-control-height` | `2.5rem` | same | Minimum height of buttons, fields and selects |
+| `--kit-control-height-small` | `2rem` | same | Minimum height of small buttons and selects, and width of the close buttons. For touch, give it `2.75rem` (44px) in a `(pointer: coarse)` rule |
 | `--kit-shadow-raised` | `0 0.5rem 1.5rem rgb(0 0 0 / 0.2)` | `0 0.5rem 1.5rem rgb(0 0 0 / 0.6)` | Dialog, toast and hint shadow |
 | `--kit-duration` | `150ms` | same | Every transition and animation (about 0 under reduced motion) |
 | `--kit-easing` | `ease-out` | same | Timing function |
@@ -307,6 +310,7 @@ Wraps the trigger and the action it confirms. A plain press opens a dialog with 
 | `trigger` | default button | A snippet that receives the props to spread onto your own element: `{#snippet trigger(props)}<MyButton {...props}>Delete</MyButton>{/snippet}`. The element must forward the handlers (`onclick`, `onkeydown`, `onkeyup`, `onpointerdown`, `onblur`) and `aria-*`: spread all of them. |
 | `confirmLabel`, `cancelLabel` | catalog | Button texts. |
 | `tone` | `neutral` | `danger` styles Confirm as destructive and focuses Cancel first; `neutral` focuses Confirm. |
+| `triggerTone` | `neutral` | The look of the default trigger button (`label`): `neutral`, `primary` or `danger`. `tone` does not reach it, so a row of destructive actions stays calm unless you ask. |
 | `shiftSkip` | off | See below. |
 | `typed` | none | `{ phrase, label?, caseSensitive? }`: the person must type the phrase before Confirm works (Enter in the input confirms). Excludes `shiftSkip`. |
 | `requiresStepUp` | `false` | The action needs a step-up: Shift never skips the dialog. |
@@ -456,6 +460,19 @@ submits a form by accident. While a request runs prefer `aria-disabled` to `disa
 looks disabled and keeps the focus, but it still fires, so your handler ignores the press, and a form's `onsubmit` the second
 send. Button text that says what happens needs no `aria-label`; an icon alone does.
 
+## Icon
+
+The glyph the components draw, for a screen of yours that sits beside them.
+
+```svelte
+<Icon name="warning" />
+<Icon name="success" label="Saved" />
+```
+
+`name` is one of `close`, `chevron-down`, `info`, `success`, `warning`, `error` and `bell`: your `icon` resolver is asked first, as
+in the components, then the Kit's own drawing is used. It is as large as the text around it and takes its color. Without `label`
+it is hidden from assistive technology, so the text beside it says the same.
+
 ## Field
 
 A labelled text or date input.
@@ -508,7 +525,9 @@ A list as a grid with ARIA table roles; the cell content is yours.
 `columns` are `{ id, header, srHeader?, align?, mobile?, rowHeader? }`: `srHeader` names a column whose header is visually
 empty, `align: 'end'` right-aligns, `rowHeader` makes the cell the row's name (`rowheader`), and `mobile` (`inline` or
 `line`) says how the cell behaves when rows stack. `template` is the CSS `grid-template-columns` (default equal
-columns). A `template` is the one style
+columns). `rowProps` marks a row: a function of the row that returns its `class`, `aria-current` (`'true'` for the one in use)
+and `data-` attributes, or nothing. The row is the component's element, so a class of a Svelte component needs `:global`, as in
+`:global(.late)`. Say what a mark means in a cell too, not with a color alone. A `template` is the one style
 the Kit writes as an attribute in the server's HTML. Under a `Content-Security-Policy` without `style-src-attr 'unsafe-inline'`
 (or the same in `style-src`) the browser drops and reports that attribute: the columns are equal until the page starts, then
 the component sets the template from its script, which the policy allows. Nothing else in the table needs the permission, and
@@ -721,7 +740,7 @@ Types are exported from each component's module:
 
 | Subpath | Runtime | Surface |
 | --- | --- | --- |
-| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/ChangePassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
+| `/UiProvider.svelte`, `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Icon.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/ChangePassword.svelte`, `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/WebhookSubscriptions.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/CommandPalette.svelte` | Workers-safe (render on the server, behave in the browser) | the components |
 | `/context` | Workers-safe | `setUiContext`, `getUiContext`, `isStepUpRequired`, `stepUpRequiredCode`, `kitErrorMessage`, and the `UiConfig`, `IconResolver`, `ErrorMessage`, `StepUpHandler` types |
 | `/messages` | Workers-safe | `kitMessages`, `kitMessageKeys`, `createTranslate`, `lookupMessage`, `formatMessage` |
 | `/messages/en.json` | file | the English `kit` catalog |

@@ -1,7 +1,7 @@
 import type { Snippet } from 'svelte';
 import type { HTMLButtonAttributes, HTMLInputAttributes } from 'svelte/elements';
 import type { Toaster } from './toast.js';
-import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig } from './context.js';
+import type { InstantFormatter, QrRenderer, StepUpRequest, UiConfig, UiIconName } from './context.js';
 import type { CeremonyAuthState, CeremonyClient } from './ceremony.js';
 import type { EmailCodeFormat } from '@tasselli/ui-core/email-code';
 import type { NotificationClient, NotificationFeed, NotificationItem, NotificationScopeChoice, NotificationTypePreference } from './notifications.js';
@@ -79,6 +79,13 @@ export interface FieldProps extends Omit<HTMLInputAttributes, 'value' | 'class' 
   class?: string;
 }
 
+export interface IconProps {
+  name: UiIconName;
+  /** Makes it an image with this name. Without it the icon is hidden from assistive technology. */
+  label?: string;
+  class?: string;
+}
+
 export interface DataColumn {
   id: string;
   /** The visible column title. */
@@ -95,11 +102,20 @@ export interface DataColumn {
   rowHeader?: boolean;
 }
 
+/** What marks a row. `aria-current` says to assistive technology which row is the one in use, and never only a color does. */
+export interface DataRowProps {
+  class?: string;
+  'aria-current'?: 'true';
+  [data: `data-${string}`]: string | undefined;
+}
+
 interface DataTableBase<Row> {
   columns: readonly DataColumn[];
   rows: readonly Row[];
   /** A stable identity for each row. */
   key: (row: Row) => string;
+  /** Marks a row: its class, `aria-current` and `data-` attributes. */
+  rowProps?: (row: Row) => DataRowProps | undefined;
   /** The CSS `grid-template-columns` of the table. Default: equal columns. */
   template?: string;
   /** Marks the table busy and announces the loading message. */

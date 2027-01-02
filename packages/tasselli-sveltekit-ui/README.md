@@ -11,7 +11,7 @@ Import `@tasselli/sveltekit-ui/theme.css` once, wrap the app in `<UiProvider>` a
 subpath. The ceremony screens call the operations of `@tasselli/sveltekit-bff` (`createBff`) through the client of
 `@tasselli/sveltekit-presentation/client`, passed as the `client` prop of `UiProvider`.
 
-- Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Field.svelte`, `/DataTable.svelte`,
+- Components (each its own subpath): `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Button.svelte`, `/Icon.svelte`, `/Field.svelte`, `/DataTable.svelte`,
   `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/SessionEndNotice.svelte`, `/CopyValue.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`,
   `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/EmailConfirmationCode.svelte`,
   `/EmailCodeInput.svelte`, `/LinkPassword.svelte`, `/ChangePassword.svelte`,

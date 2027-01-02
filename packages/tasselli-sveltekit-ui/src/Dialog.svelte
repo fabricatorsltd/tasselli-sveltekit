@@ -224,7 +224,7 @@
     margin: auto;
     padding: 0;
     border: var(--kit-border-width) solid var(--kit-color-border);
-    border-radius: var(--kit-radius);
+    border-radius: var(--kit-dialog-radius, var(--kit-radius));
     background: var(--kit-color-surface);
     color: var(--kit-color-text);
     box-shadow: var(--kit-shadow-raised);
@@ -259,7 +259,7 @@
   }
   :global(.kit-dialog__close) {
     flex: none;
-    min-width: 2rem;
+    min-width: var(--kit-control-height-small);
     padding: 0;
   }
   .kit-dialog__body {

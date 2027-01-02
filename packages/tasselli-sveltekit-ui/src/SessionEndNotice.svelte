@@ -292,7 +292,7 @@
     font-size: var(--kit-font-size-small);
   }
   :global(.kit-session-end__close) {
-    min-width: 2rem;
+    min-width: var(--kit-control-height-small);
     padding: 0;
   }
   .kit-session-end__live {

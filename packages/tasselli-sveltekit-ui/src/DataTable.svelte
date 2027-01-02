@@ -5,7 +5,7 @@
 
   // A list as a grid with ARIA table roles: columns share one template, rows stack when the table's own container is
   // narrow, and the cell content is the product's (the `cell` snippet).
-  let { columns, rows, key, template, label, labelledby, loading = false, cell, empty, class: className }: DataTableProps<Row> = $props();
+  let { columns, rows, key, rowProps, template, label, labelledby, loading = false, cell, empty, class: className }: DataTableProps<Row> = $props();
 
   const ui = getUiContext();
   let root = $state<HTMLElement>();
@@ -30,7 +30,8 @@
       {/each}
     </div>
     {#each rows as row (key(row))}
-      <div class="kit-table__row" role="row">
+      {@const { class: rowClass, ...marks } = rowProps?.(row) ?? {}}
+      <div {...marks} class={['kit-table__row', rowClass]} role="row">
         {#each columns as column (column.id)}
           <div class={['kit-table__cell', `kit-table__cell--${column.mobile ?? 'inline'}`, column.align === 'end' && 'kit-table__cell--end']} role={column.rowHeader ? 'rowheader' : 'cell'}>
             {#if column.mobile !== 'line' && column.header}<span class="kit-table__label" aria-hidden="true">{column.header}</span>{/if}

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { getUiContext, type UiIconName } from './context.js';
+  import type { IconProps } from './props.js';
 
   // A glyph: the product's resolver first, then a neutral built-in drawing. The wrapper hides it from assistive
   // technology, whatever the resolver's component renders; with `label` it is an image with that name instead.
-  let { name, label, class: className }: { name: UiIconName; label?: string; class?: string } = $props();
+  let { name, label, class: className }: IconProps = $props();
 
   const ui = getUiContext();
   const Custom = $derived(ui.icon?.(name));

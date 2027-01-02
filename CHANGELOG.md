@@ -3,6 +3,15 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
+## Unreleased
+
+- `@tasselli/sveltekit-ui`: `ConfirmDialog` takes `triggerTone` for its default trigger button, which stays neutral without it.
+- `SecurityPanel` shows the buttons that remove a factor and end every session in the danger tone.
+- `DataTable` takes `rowProps`, which marks a row with a class, `aria-current` and `data-` attributes.
+- `Icon` is a component of its own, `@tasselli/sveltekit-ui/Icon.svelte`.
+- New variables of the theme: `--kit-control-height-small`, for the small buttons and selects and the close buttons,
+  `--kit-dialog-radius` and `--kit-notice-border-color`. Without them nothing looks different.
+
 ## 0.11.0 (2027-01-02)
 
 Works with Tasselli 0.41, and still with every release from 0.32.0. The code that needs neither SvelteKit nor Svelte is now in

@@ -99,6 +99,11 @@
       "svelte": "./dist/Button.svelte",
       "default": "./dist/Button.svelte"
     },
+    "./Icon.svelte": {
+      "types": "./dist/Icon.svelte.d.ts",
+      "svelte": "./dist/Icon.svelte",
+      "default": "./dist/Icon.svelte"
+    },
     "./Field.svelte": {
       "types": "./dist/Field.svelte.d.ts",
       "svelte": "./dist/Field.svelte",
@@ -253,6 +258,7 @@
       "./Dialog.svelte": "workers-safe",
       "./ConfirmDialog.svelte": "workers-safe",
       "./Button.svelte": "workers-safe",
+      "./Icon.svelte": "workers-safe",
       "./Field.svelte": "workers-safe",
       "./DataTable.svelte": "workers-safe",
       "./Toast.svelte": "workers-safe",

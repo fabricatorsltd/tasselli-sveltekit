@@ -37,7 +37,7 @@
     align-items: flex-start;
     gap: var(--kit-space-3);
     padding: var(--kit-space-3) var(--kit-space-4);
-    border: var(--kit-border-width) solid currentColor;
+    border: var(--kit-border-width) solid var(--kit-notice-border-color, currentColor);
     border-inline-start-width: 0.25rem;
     border-radius: var(--kit-radius);
     font-family: var(--kit-font-family);

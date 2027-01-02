@@ -170,7 +170,7 @@
   }
   :global(.kit-toast__dismiss) {
     flex: none;
-    min-width: 2rem;
+    min-width: var(--kit-control-height-small);
     padding: 0;
   }
   @keyframes kit-toast-in {

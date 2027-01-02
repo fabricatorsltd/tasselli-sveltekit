@@ -80,7 +80,7 @@
     cursor: pointer;
   }
   .kit-select--small .kit-select__control {
-    min-height: 2rem;
+    min-height: var(--kit-control-height-small);
     font-size: var(--kit-font-size-small);
   }
   .kit-select__control:focus-visible {

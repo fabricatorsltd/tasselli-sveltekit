@@ -853,7 +853,7 @@
               returnFocus={() => listHeading}
             >
               {#snippet trigger(props)}
-                {#if canRemoveFactor?.(factor) ?? true}<Button small {...props} aria-label={ui.t('kit.security.remove_label', { name: isolate(label) })}>{ui.t('kit.security.remove')}</Button>{/if}
+                {#if canRemoveFactor?.(factor) ?? true}<Button small tone="danger" {...props} aria-label={ui.t('kit.security.remove_label', { name: isolate(label) })}>{ui.t('kit.security.remove')}</Button>{/if}
               {/snippet}
             </ConfirmDialog>
           </li>
@@ -1085,6 +1085,7 @@
           label={ui.t('kit.security.revoke_all')}
           confirmLabel={ui.t('kit.security.revoke_confirm')}
           tone="danger"
+          triggerTone="danger"
           requiresStepUp
           action={() => revoke('/session/revoke-all')}
           onDone={signedOut}

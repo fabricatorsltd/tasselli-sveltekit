@@ -37,6 +37,8 @@ export interface ConfirmDialogBase {
   cancelLabel?: string;
   /** `danger` styles the confirm button as destructive and focuses Cancel first. Default `neutral`. */
   tone?: 'neutral' | 'danger';
+  /** The look of the default trigger button; `tone` is that of the dialog only. Default `neutral`. */
+  triggerTone?: 'neutral' | 'primary' | 'danger';
   /** The action needs a step-up: Shift never skips the dialog. */
   requiresStepUp?: boolean;
   /** Replaces the provider's step-up handler for this action. */

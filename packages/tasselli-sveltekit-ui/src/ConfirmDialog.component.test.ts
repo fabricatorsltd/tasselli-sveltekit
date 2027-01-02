@@ -70,6 +70,14 @@ describe('ConfirmDialog: the default', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it('leaves the default trigger neutral whatever the tone of the dialog', () => {
+    expect(mount({ tone: 'danger' }).trigger.classList.contains('kit-button--neutral')).toBe(true);
+  });
+
+  it('gives the default trigger the tone asked for it', () => {
+    expect(mount({ triggerTone: 'danger' }).trigger.classList.contains('kit-button--danger')).toBe(true);
+  });
+
   it('focuses Cancel first for a danger tone and Confirm first for a neutral one', async () => {
     const danger = mount({ tone: 'danger' });
     await danger.user.click(danger.trigger);

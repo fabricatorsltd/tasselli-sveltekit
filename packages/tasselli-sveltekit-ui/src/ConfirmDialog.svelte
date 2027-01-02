@@ -28,6 +28,7 @@
     confirmLabel,
     cancelLabel,
     tone = 'neutral',
+    triggerTone = 'neutral',
     requiresStepUp = false,
     stepUp,
     isStepUp,
@@ -280,7 +281,7 @@
   {#if trigger}
     {@render trigger(triggerProps)}
   {:else if label !== undefined}
-    <Button {...triggerProps}>{label}</Button>
+    <Button {...triggerProps} tone={triggerTone}>{label}</Button>
   {/if}
   {#if hintShown}
     <span id="{id}-hint" class={['kit-confirm__hint', hintHidden && 'kit-confirm__hint--hidden']}>{hintText}</span>
