@@ -110,10 +110,15 @@ jobs:
 
   # The BFF against a real Tasselli host (npm run test:contract). The Tasselli packages come from nuget.org, so the job
   # needs no package credential.
-  contract:
+  contract-group:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      # Each group takes about as long as the others: a later version has more to test.
+      matrix:
+        tasselli: ['0.32.0 0.33.0 0.34.0 0.35.0', '0.36.0 0.37.0 0.38.0', '0.39.1 0.40.0 0.41.0']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,45 +134,27 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-contract-${{ runner.os }}-${{ hashFiles('contract/tasselli-host/*.csproj', '.github/workflows/ci.yml') }}
-          restore-keys: nuget-contract-${{ runner.os }}-
+          key: nuget-contract-${{ runner.os }}-${{ matrix.tasselli }}-${{ hashFiles('contract/tasselli-host/*.csproj', '.github/workflows/ci.yml') }}
+          restore-keys: nuget-contract-${{ runner.os }}-${{ matrix.tasselli }}-
       - run: npm ci
       - run: npm run build
-      - name: Contract test against Tasselli 0.32.0
-        run: npm run test:contract
-      - name: Contract test against Tasselli 0.33.0
-        run: npm run test:contract
+      - name: Contract tests against Tasselli ${{ matrix.tasselli }}
+        run: |
+          for version in $VERSIONS; do
+            echo "::group::Tasselli $version"
+            TASSELLI_VERSION="$version" npm run test:contract
+            echo "::endgroup::"
+          done
         env:
-          TASSELLI_VERSION: 0.33.0
-      - name: Contract test against Tasselli 0.34.0
-        run: npm run test:contract
+          VERSIONS: ${{ matrix.tasselli }}
+
+  # One result for the whole contract, whatever the groups are.
+  contract:
+    runs-on: ubuntu-latest
+    needs: contract-group
+    if: always()
+    steps:
+      - name: Every group passed
+        run: test "$RESULT" = success
         env:
-          TASSELLI_VERSION: 0.34.0
-      - name: Contract test against Tasselli 0.35.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.35.0
-      - name: Contract test against Tasselli 0.36.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.36.0
-      - name: Contract test against Tasselli 0.37.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.37.0
-      - name: Contract test against Tasselli 0.38.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.38.0
-      - name: Contract test against Tasselli 0.39.1
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.39.1
-      - name: Contract test against Tasselli 0.40.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.40.0
-      - name: Contract test against Tasselli 0.41.0
-        run: npm run test:contract
-        env:
-          TASSELLI_VERSION: 0.41.0
+          RESULT: ${{ needs.contract-group.result }}
