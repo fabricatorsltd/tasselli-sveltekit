@@ -233,8 +233,8 @@ export interface AuthIdentity<P = unknown> {
   };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  /** `factorElsewhere` (Tasselli 0.35): present, and true, only when the one factor is a device key of another client, a native app; nothing can be enrolled here. */
-  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true };
+  /** `factorElsewhere` (Tasselli 0.35): present, and true, only when the one factor is a device key of another client, a native app; nothing can be enrolled here. `recoveryReplacement` (the Tasselli release after 0.40.0): present, and true, only in a session opened with a recovery code that may replace a lost factor. */
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true; recoveryReplacement?: true };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: string[];
   stepUp: { assurance: string; methods: string[] };

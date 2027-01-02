@@ -1492,10 +1492,14 @@ describe('SecurityPanel: a lost authenticator app, in a session opened with a re
   const begun = { state: null, value: { sharedSecret: 'NEWKEY', provisioningUri: 'otpauth://totp/x?secret=NEWKEY' } };
   const replace = () => screen.queryByRole('button', { name: 'Replace the authenticator app' });
 
-  it('is offered only when the product says so, in such a session, to a person who has an app', async () => {
+  it('is offered when the product or the host says so, in such a session, to a person who has an app', async () => {
+    const says = { required: true, setupRequired: false, allowedFactors: ['totp', 'passkey'], recoveryReplacement: true as const };
     for (const [state, panel, offered] of [
       [recovered(), { recoveryReplacement: true }, true],
       [recovered(), {}, false],
+      [recovered({ mfa: says }), {}, true],
+      [recovered({ mfa: says }), { recoveryReplacement: false }, false],
+      [withFactors({ mfa: says }), {}, false],
       [withFactors(), { recoveryReplacement: true }, false],
       [recovered({ factors: { password: true, totp: false, passkeys: 1, recoveryCodes: true } }), { recoveryReplacement: true }, false],
       [recovered({ mfa: { required: true, setupRequired: false, allowedFactors: ['passkey'] } }), { recoveryReplacement: true }, false],

@@ -1481,6 +1481,25 @@ test('accountChange of Tasselli 0.36 is kept as the host writes it in FreshFacto
   }
 });
 
+test('mfa.recoveryReplacement is kept when true in a recovery session, dropped elsewhere and refused as a redacted 502 when it is no boolean', () => {
+  assert.notProperty(parseAuthenticationState(capturedState).mfa, 'recoveryReplacement');
+  const read = (degradedRecovery: boolean, recoveryReplacement: unknown) =>
+    parseAuthenticationState(withState((state) => Object.assign(state, { degradedRecovery, mfa: { ...state.mfa, recoveryReplacement } }))).mfa;
+  assert.propertyVal(read(true, true), 'recoveryReplacement', true);
+  assert.notProperty(read(true, false), 'recoveryReplacement');
+  assert.notProperty(read(false, true), 'recoveryReplacement');
+  for (const value of ['true', 1, null]) {
+    let error: unknown;
+    try {
+      read(true, value);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.instanceOf(error, AppError, String(value));
+    assert.deepEqual([(error as AppError).code, (error as AppError).status, (error as AppError).params], ['Bff.InvalidBackendResponse', 502, undefined], String(value));
+  }
+});
+
 test('mfa.factorElsewhere of Tasselli 0.35 is kept when true, dropped when false and refused as a redacted 502 otherwise', () => {
   assert.notProperty(parseAuthenticationState(capturedState).mfa, 'factorElsewhere');
   const elsewhere = parseAuthenticationState(withState((state) => Object.assign(state.mfa, { required: true, setupRequired: true, allowedFactors: ['deviceKey'], factorElsewhere: true })));

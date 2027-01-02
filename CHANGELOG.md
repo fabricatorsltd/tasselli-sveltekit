@@ -37,8 +37,9 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
   property `--kit-color-scheme` keeps its icon and calendar readable on a dark surface. See [the field](docs/content/ui.md#field).
 - `@tasselli/sveltekit-ui`: `/ChangePassword.svelte`, the form of a signed-in person who changes the password, a forced change
   included. It asks for a second factor where the host wants one. See [the form](docs/content/ceremonies-ui.md#changepassword).
-- `@tasselli/sveltekit-ui`: `SecurityPanel` takes `recoveryReplacement`, which lets a person who signed in with a recovery code
-  replace a lost authenticator app, on a host with `AllowRecoveryFactorReplacement`. See
+- `@tasselli/sveltekit-ui`: `SecurityPanel` lets a person who signed in with a recovery code replace a lost authenticator app, on a
+  host with `AllowRecoveryFactorReplacement`. The state says so from the Tasselli release after 0.40.0 (`mfa.recoveryReplacement`);
+  for an older host set `recoveryReplacement`, and `false` never offers it. See
   [the panel](docs/content/ceremonies-ui.md#replace-a-lost-authenticator-app).
 - `@tasselli/sveltekit-ui`: a lockout longer than a minute says how long it lasts (`kit.error.too_many_attempts_wait`), in every
   screen. A product with its own `kit.error.too_many_attempts` keeps it.

@@ -538,8 +538,9 @@ export interface SecurityPanelProps {
    */
   primaryProof?: boolean;
   /**
-   * In a session opened with a recovery code, offer to replace the authenticator app the person lost. Only for a host with
-   * `AllowRecoveryFactorReplacement`, which its state does not say: any other host refuses at the first step. Default false.
+   * In a session opened with a recovery code, offer to replace the authenticator app the person lost. Left out, the state of
+   * the host decides, from the Tasselli release after 0.40.0. `true` is for an older host with
+   * `AllowRecoveryFactorReplacement`, whose state does not say it: any other host refuses at the first step. `false` never offers it.
    */
   recoveryReplacement?: boolean;
   /**

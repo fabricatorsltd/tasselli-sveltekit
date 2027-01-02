@@ -624,15 +624,16 @@ nothing is delivered and nothing is retried silently.
 
 ### Replace a lost authenticator app
 
-A person who lost the phone signs in with a recovery code, and the account still has the old app. With `recoveryReplacement` the
+A person who lost the phone signs in with a recovery code, and the account still has the old app. When the host allows it the
 panel offers "Replace the authenticator app" in that session (`degradedRecovery` in the state): the same steps as a first
 app, on `/factors/totp/enrollment`. The old app works until the first code of the new one is verified; then Tasselli removes it
 and ends every other session of the person, and this session stays. New recovery codes still need a second factor, which the
 person can now prove with the new app.
 
-- Turn it on only where the host sets `AllowRecoverySessions` and `AllowRecoveryFactorReplacement`, for every person or for the
-  subjects you choose, and read there what it means for the strength of a recovery code. The state does not say whether the
-  option is on, so the panel cannot find out by itself.
+- The host allows it with `AllowRecoverySessions` and `AllowRecoveryFactorReplacement`, for every person or for the subjects you
+  choose: read there what it means for the strength of a recovery code. From the Tasselli release after 0.40.0 the state says so
+  (`mfa.recoveryReplacement`), and the panel needs nothing else. On an older host set `recoveryReplacement`, only where the option
+  is on. `recoveryReplacement={false}` never offers it.
 - The host refuses when the option is off, and when the recovery sign-in is older than its `StepUpMaximumAge`. Both read
   `kit.security.replace_refused`, also when the sign-in grows too old between the key and its first code: another recovery code,
   or support. No verification is asked, since one would raise the
@@ -768,7 +769,7 @@ its dialog has closed (the panel is inert while a modal is open).
 | `sessions` | `true` | Show the sessions section. |
 | `recoveryCodes` | `true` | Show the recovery codes section and its row in the summary (see above, "Without recovery codes"). |
 | `primaryProof` | `false` | Tasselli 0.32 and later: ask for the password before an enrollment begins on a Primary session, so the completion raises the session to MultiFactor (see above) (0.4.0). |
-| `recoveryReplacement` | `false` | In a session opened with a recovery code, offer to [replace the lost authenticator app](#replace-a-lost-authenticator-app). Only for a host with `AllowRecoveryFactorReplacement`. |
+| `recoveryReplacement` | what the state says | In a session opened with a recovery code, offer to [replace the lost authenticator app](#replace-a-lost-authenticator-app). Set it for a host up to 0.40.0 with `AllowRecoveryFactorReplacement`; `false` never offers it. |
 | `reauthenticationProviders` | none | Tasselli 0.33, with `primaryProof`: the providers whose reauthentication the BFF serves, as given to `StepUpDialog`; a provider-only person proves the first factor there and the enrollment resumes on return (see above) (0.4.2). |
 | `renameFactors` | `false` | Tasselli 0.34: offer to rename a method. The product serves `/factors/rename` with its own `+server.ts`, as [each operation](ceremonies.md). |
 | `canRemoveFactor(factor)` | every method | Offer "Remove" for this method. The row, its details and "Rename" stay, and the panel shows no reason: a `factorRow` snippet can give one. It hides the button only and is **not a permission**: whoever can call `/factors/remove` still can, so a rule that must hold belongs in the backend. |

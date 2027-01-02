@@ -413,8 +413,10 @@ export interface AuthenticationState<P = unknown> {
   /**
    * `factorElsewhere` (Tasselli 0.35) is present, and true, only in a SetupRequired session whose one factor is a device
    * key of another client, a native app: no factor can be enrolled here, and the person finishes in that app.
+   * `recoveryReplacement` (the Tasselli release after 0.40.0) is present, and true, only in a session opened with a recovery
+   * code that may replace a lost factor.
    */
-  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true };
+  mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true; recoveryReplacement?: true };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: string[];
   stepUp: { assurance: string; methods: string[] };
@@ -567,7 +569,7 @@ function parseState(value: unknown): Omit<AuthenticationState, 'product'> & { pr
     },
     degradedRecovery: flag(state.degradedRecovery),
     factors: { password: flag(factors.password), totp: flag(factors.totp), passkeys: count(factors.passkeys), recoveryCodes: flag(factors.recoveryCodes) },
-    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name), ...(mfa.factorElsewhere !== undefined && flag(mfa.factorElsewhere) && flag(mfa.setupRequired) ? { factorElsewhere: true as const } : {}) },
+    mfa: { required: flag(mfa.required), setupRequired: flag(mfa.setupRequired), enforceFrom: nullableInstant(mfa.enforceFrom), allowedFactors: list(mfa.allowedFactors ?? [], name), ...(mfa.factorElsewhere !== undefined && flag(mfa.factorElsewhere) && flag(mfa.setupRequired) ? { factorElsewhere: true as const } : {}), ...(mfa.recoveryReplacement !== undefined && flag(mfa.recoveryReplacement) && flag(state.degradedRecovery) ? { recoveryReplacement: true as const } : {}) },
     ...(password && policy
       ? {
           password: {

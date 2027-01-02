@@ -22,7 +22,7 @@
   // When the BFF refuses one with 409 `Bff.StepUpRequired`, the provider's step-up handler (a mounted `StepUpDialog`)
   // verifies the person and the write runs again once. Secrets the BFF delivers once (the authenticator key, the
   // recovery codes) live in this component only until the person is done with them.
-  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, recoveryReplacement = false, reauthenticationProviders = [], renameFactors = false, canRemoveFactor, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
+  let { client, initialState, qr, onSignedOut, onChanged, sessions = true, recoveryCodes = true, primaryProof = false, recoveryReplacement, reauthenticationProviders = [], renameFactors = false, canRemoveFactor, formatInstant, headingLevel = 2, recoveryCodesFilename, appName, account, empty, factorRow, actions, extra, class: className }: SecurityPanelProps = $props();
 
   const ui = getUiContext();
   const id = $props.id();
@@ -78,7 +78,7 @@
   const hasTotp = $derived(identity?.factors.totp === true);
   const canAddTotp = $derived(allowed.includes('totp') && !hasTotp);
   // In a session opened with a recovery code, on a host that allows it: a new authenticator app in place of the lost one.
-  const canReplaceTotp = $derived(recoveryReplacement && identity?.degradedRecovery === true && hasTotp && allowed.includes('totp') && !replaced);
+  const canReplaceTotp = $derived((recoveryReplacement ?? identity?.mfa.recoveryReplacement === true) && identity?.degradedRecovery === true && hasTotp && allowed.includes('totp') && !replaced);
   const canAddPasskey = $derived(allowed.includes('passkey') && passkeysOk);
   const hasSecondFactor = $derived(identity ? holdsSecondFactor(identity) : false);
   // Tasselli 0.36 in FreshFactor mode (RFC 0010): each password or factor change needs a step-up begun for it.

@@ -10,8 +10,8 @@ export interface CeremonyIdentity {
   session: { id: string; assurance: string; endsAt?: string; /** What the session may do alone, such as a forced password change; null or absent for a full one. */ restriction?: { kind: string } | null };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  /** `factorElsewhere` (Tasselli 0.35): the one factor is a device key of another client, a native app, so the panel offers no enrollment. */
-  mfa: { required: boolean; setupRequired: boolean; allowedFactors: readonly string[]; factorElsewhere?: boolean };
+  /** `factorElsewhere` (Tasselli 0.35): the one factor is a device key of another client, a native app, so the panel offers no enrollment. `recoveryReplacement`: this session, opened with a recovery code, may replace a lost factor. */
+  mfa: { required: boolean; setupRequired: boolean; allowedFactors: readonly string[]; factorElsewhere?: boolean; recoveryReplacement?: boolean };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: readonly string[];
   stepUp: { assurance: string; methods: readonly string[] };
