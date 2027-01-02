@@ -30,6 +30,8 @@ jobs:
       - run: npm ci
       - name: Text rules
         run: npm run lint:text
+      - name: Supply chain scripts
+        run: bash scripts/test-supply-chain.sh
       - name: Build
         run: npm run build
       - name: svelte-check

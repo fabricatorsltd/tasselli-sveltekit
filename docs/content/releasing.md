@@ -40,6 +40,13 @@ empty or hold only a previous preflight's files, and never the repository root, 
 them; the preflight deletes only its own earlier files there. A prerelease version goes to the `next` dist-tag and a
 release to `latest`. A release below the version `latest` names goes to `release-X.Y`, so `latest` never moves back.
 
+## Supply chain scan
+
+[supply-chain.yaml](../../.github/workflows/supply-chain.yaml) runs the scan of the release every day on `main`. Run it by
+hand on the branch of the release before the tag: a finding that appears only after the tag stops the release, and the fix
+then needs a new version. The daily scan opens an issue when it has open findings or cannot finish, and closes it after a
+clean one. The issue does not say what was found: the report is attached to the run.
+
 ## Patch releases
 
 A version `X.Y.Z` is released from `main`, or from the branch `release/X.Y` when `main` already holds work for the next
@@ -66,7 +73,7 @@ A push of the tag `v<version>`, or a manual run on that tag, starts five jobs:
 3. `verify` (read only): `npm ci`, a build of its own, `test:dist`, unit tests and the preflight again. Its `SHA256SUMS` must be
    those of `pack`: otherwise the run stops, and the log shows which tarball differs. Both jobs name one exact version of Node,
    since another can compress the same files differently: raise the two together.
-4. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256, scans the root `package-lock.json` (every
+4. `supply-chain` (read only): EUProvGuard 1.4.0, pinned by SHA-256 in `scripts/supply-chain.sh`, scans the root `package-lock.json` (every
    workspace package and tool) against OSV and EUVD and runs its source analysis. Any open CVE, open source finding or
    incomplete scan stops the release; the SBOM and the text report are uploaded either way.
 5. `publish`: waits in the `npmjs-push` environment for a reviewer. It checks out only the publish script and its

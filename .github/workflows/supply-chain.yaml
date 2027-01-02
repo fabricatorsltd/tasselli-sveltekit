@@ -1,0 +1,61 @@
+name: supply-chain
+
+# The scan that a release must pass, every day on main, so that an advisory does not wait for the next tag.
+# Run it by hand before tagging a release: see docs/content/releasing.md.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      result: ${{ steps.scan.outputs.result }}
+      keys: ${{ steps.scan.outputs.keys }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: scan
+        name: Scan the dependencies and source
+        run: bash scripts/supply-chain.sh "$GITHUB_SHA" "$RUNNER_TEMP/supply-chain"
+      - name: Preserve the scan reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supply-chain-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supply-chain/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Also after a scan that failed: a failed scheduled run may notify one person
+  # only. A run on another branch is a check before its tag, not the daily one.
+  issue:
+    needs: scan
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/supply-chain-issue.sh
+          sparse-checkout-cone-mode: false
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.scan.outputs.result }}
+          KEYS: ${{ needs.scan.outputs.keys }}
+        run: bash scripts/supply-chain-issue.sh
