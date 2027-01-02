@@ -413,7 +413,7 @@ export interface AuthenticationState<P = unknown> {
   /**
    * `factorElsewhere` (Tasselli 0.35) is present, and true, only in a SetupRequired session whose one factor is a device
    * key of another client, a native app: no factor can be enrolled here, and the person finishes in that app.
-   * `recoveryReplacement` (the Tasselli release after 0.40.0) is present, and true, only in a session opened with a recovery
+   * `recoveryReplacement` (Tasselli 0.41) is present, and true, only in a session opened with a recovery
    * code that may replace a lost factor.
    */
   mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true; recoveryReplacement?: true };
@@ -444,7 +444,7 @@ export interface AuthenticationState<P = unknown> {
   /**
    * What this host can do beyond the base contract (Tasselli 0.34): `actionConfirmation` is true only when the host
    * registered action confirmation and its guard middleware, so a confirmable write may be sent before the person
-   * confirms. `idempotencyKey` (the Tasselli release after 0.40.0) is present only when the host keeps idempotency keys, so
+   * confirms. `idempotencyKey` (Tasselli 0.41) is present only when the host keeps idempotency keys, so
    * its marked endpoints answer a repeat with the first outcome; an endpoint it does not mark ignores the key. Absent on an
    * older host, or one with neither. Any other member is dropped.
    */

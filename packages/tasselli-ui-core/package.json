@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/ui-core",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "What the screens of products on Tasselli share across frameworks: the ceremonies, step-up, passkeys, confirmations, notifications, webhooks, workflows, shortcuts, toasts, messages and the theme, without components.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -154,6 +154,6 @@
     "check": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@tasselli/presentation": "0.10.0"
+    "@tasselli/presentation": "0.11.0"
   }
 }

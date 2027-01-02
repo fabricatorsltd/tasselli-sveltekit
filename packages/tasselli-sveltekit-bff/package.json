@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/sveltekit-bff",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Runtime-neutral server core for SvelteKit BFF products on Tasselli.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -198,28 +198,28 @@
       "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
-      "trace": ">=0.32.0 <0.41.0",
-      "presentation": ">=0.32.0 <0.41.0",
-      "session": ">=0.32.0 <0.41.0",
-      "stepUp": ">=0.32.0 <0.41.0",
-      "emailConfirmation": ">=0.32.0 <0.41.0",
-      "detection": ">=0.32.0 <0.41.0",
-      "sessionList": ">=0.32.0 <0.41.0",
-      "runtimeLogin": ">=0.32.0 <0.41.0",
-      "realtime": ">=0.32.0 <0.41.0",
-      "notifications": ">=0.32.0 <0.41.0",
-      "providerReauthentication": ">=0.33.0 <0.41.0",
-      "factorRename": ">=0.34.0 <0.41.0",
-      "access": ">=0.34.0 <0.41.0",
-      "actionConfirmation": ">=0.34.0 <0.41.0",
-      "rememberedFactor": ">=0.34.0 <0.41.0",
-      "presence": ">=0.35.0 <0.41.0",
-      "accountChange": ">=0.36.0 <0.41.0",
-      "webhooks": ">=0.37.0 <0.41.0",
-      "search": ">=0.37.0 <0.41.0",
-      "usage": ">=0.37.0 <0.41.0",
-      "deviceKeyApproval": ">=0.39.0 <0.41.0",
-      "workflows": ">=0.40.0 <0.41.0"
+      "trace": ">=0.32.0 <0.42.0",
+      "presentation": ">=0.32.0 <0.42.0",
+      "session": ">=0.32.0 <0.42.0",
+      "stepUp": ">=0.32.0 <0.42.0",
+      "emailConfirmation": ">=0.32.0 <0.42.0",
+      "detection": ">=0.32.0 <0.42.0",
+      "sessionList": ">=0.32.0 <0.42.0",
+      "runtimeLogin": ">=0.32.0 <0.42.0",
+      "realtime": ">=0.32.0 <0.42.0",
+      "notifications": ">=0.32.0 <0.42.0",
+      "providerReauthentication": ">=0.33.0 <0.42.0",
+      "factorRename": ">=0.34.0 <0.42.0",
+      "access": ">=0.34.0 <0.42.0",
+      "actionConfirmation": ">=0.34.0 <0.42.0",
+      "rememberedFactor": ">=0.34.0 <0.42.0",
+      "presence": ">=0.35.0 <0.42.0",
+      "accountChange": ">=0.36.0 <0.42.0",
+      "webhooks": ">=0.37.0 <0.42.0",
+      "search": ">=0.37.0 <0.42.0",
+      "usage": ">=0.37.0 <0.42.0",
+      "deviceKeyApproval": ">=0.39.0 <0.42.0",
+      "workflows": ">=0.40.0 <0.42.0"
     }
   },
   "scripts": {
@@ -227,9 +227,9 @@
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@tasselli/bff": "0.10.0",
-    "@tasselli/sveltekit-presentation": "0.10.0",
-    "@tasselli/sveltekit-seo": "0.10.0"
+    "@tasselli/bff": "0.11.0",
+    "@tasselli/sveltekit-presentation": "0.11.0",
+    "@tasselli/sveltekit-seo": "0.11.0"
   },
   "peerDependencies": {
     "@sveltejs/kit": "^3.2.0",

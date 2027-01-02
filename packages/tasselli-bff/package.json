@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/bff",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Server core of the BFF for products on Tasselli, on standard Request and Response objects and with no framework: sessions, CSRF, step-up, ceremonies, transport, realtime and notifications.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -175,28 +175,28 @@
       "./unsubscribe-worker": "workers-only"
     },
     "tasselli": {
-      "trace": ">=0.32.0 <0.41.0",
-      "presentation": ">=0.32.0 <0.41.0",
-      "session": ">=0.32.0 <0.41.0",
-      "stepUp": ">=0.32.0 <0.41.0",
-      "emailConfirmation": ">=0.32.0 <0.41.0",
-      "detection": ">=0.32.0 <0.41.0",
-      "sessionList": ">=0.32.0 <0.41.0",
-      "runtimeLogin": ">=0.32.0 <0.41.0",
-      "realtime": ">=0.32.0 <0.41.0",
-      "notifications": ">=0.32.0 <0.41.0",
-      "providerReauthentication": ">=0.33.0 <0.41.0",
-      "factorRename": ">=0.34.0 <0.41.0",
-      "access": ">=0.34.0 <0.41.0",
-      "actionConfirmation": ">=0.34.0 <0.41.0",
-      "rememberedFactor": ">=0.34.0 <0.41.0",
-      "presence": ">=0.35.0 <0.41.0",
-      "accountChange": ">=0.36.0 <0.41.0",
-      "webhooks": ">=0.37.0 <0.41.0",
-      "search": ">=0.37.0 <0.41.0",
-      "usage": ">=0.37.0 <0.41.0",
-      "deviceKeyApproval": ">=0.39.0 <0.41.0",
-      "workflows": ">=0.40.0 <0.41.0"
+      "trace": ">=0.32.0 <0.42.0",
+      "presentation": ">=0.32.0 <0.42.0",
+      "session": ">=0.32.0 <0.42.0",
+      "stepUp": ">=0.32.0 <0.42.0",
+      "emailConfirmation": ">=0.32.0 <0.42.0",
+      "detection": ">=0.32.0 <0.42.0",
+      "sessionList": ">=0.32.0 <0.42.0",
+      "runtimeLogin": ">=0.32.0 <0.42.0",
+      "realtime": ">=0.32.0 <0.42.0",
+      "notifications": ">=0.32.0 <0.42.0",
+      "providerReauthentication": ">=0.33.0 <0.42.0",
+      "factorRename": ">=0.34.0 <0.42.0",
+      "access": ">=0.34.0 <0.42.0",
+      "actionConfirmation": ">=0.34.0 <0.42.0",
+      "rememberedFactor": ">=0.34.0 <0.42.0",
+      "presence": ">=0.35.0 <0.42.0",
+      "accountChange": ">=0.36.0 <0.42.0",
+      "webhooks": ">=0.37.0 <0.42.0",
+      "search": ">=0.37.0 <0.42.0",
+      "usage": ">=0.37.0 <0.42.0",
+      "deviceKeyApproval": ">=0.39.0 <0.42.0",
+      "workflows": ">=0.40.0 <0.42.0"
     }
   },
   "scripts": {
@@ -204,7 +204,7 @@
     "check": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@tasselli/presentation": "0.10.0",
-    "@tasselli/seo": "0.10.0"
+    "@tasselli/presentation": "0.11.0",
+    "@tasselli/seo": "0.11.0"
   }
 }

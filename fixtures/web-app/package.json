@@ -10,9 +10,9 @@
     "verify": "npm run check && npm run build && npm run smoke"
   },
   "dependencies": {
-    "@tasselli/bff": "0.10.0",
-    "@tasselli/presentation": "0.10.0",
-    "@tasselli/seo": "0.10.0"
+    "@tasselli/bff": "0.11.0",
+    "@tasselli/presentation": "0.11.0",
+    "@tasselli/seo": "0.11.0"
   },
   "devDependencies": {
     "wrangler": "4.168.0"

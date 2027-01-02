@@ -72,7 +72,7 @@ list has `POST /notifications/{id}/remove`. `upstream` (default `/notifications`
 | `scopes` | GET | | 200 `{ scopes: [{ scope, label }] }`, the scopes the person may select |
 | `preferences` | GET | | 200 `{ digest: { enabled, hour, weekday }, types: [{ type, category, mandatory, channels: { inApp, mail, push? } }] }` |
 | `read` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204 |
-| `remove` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204, also when it was removed before. Needs the Tasselli release after 0.40.0 |
+| `remove` | POST | route parameter `id` (a lowercase Guid), body `{}` or none | 204, also when it was removed before. Needs Tasselli 0.41 |
 | `readAll` | POST | body `{}` or none | 204 |
 | `setPreference` | PUT | route parameter `type`, body `{ channel, setting }` | 204 |
 | `setDigest` | PUT | body `{ enabled, hour, weekday }` | 204 |
@@ -84,7 +84,7 @@ and `weekday` 1 (Monday) to 7 (Sunday). `nextAfter` is the opaque `after` of the
 
 `remove` takes one notification out of the inbox of the person for good, and counts as reading it. A mandatory one that
 was not read yet answers 409 `Notifications.Mandatory`. `channels.push` is there only for a type that allows push. Both need
-the Tasselli release after 0.40.0: an older host answers 404 to the removal and never sends `push`, and every other route
+Tasselli 0.41: an older host answers 404 to the removal and never sends `push`, and every other route
 works as before.
 
 Every answer carries `Cache-Control: private, no-store`. Each handler checks its method and answers 404

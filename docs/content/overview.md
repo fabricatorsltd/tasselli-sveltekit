@@ -46,19 +46,19 @@ options and callbacks.
 
 ## Release and scope
 
-This documentation describes the **0.10.0** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0.
+This documentation describes the **0.11.0** release. The table lists the available package subpaths. Version markers identify additions since 0.1.0.
 
 | Package | Subpaths in this release |
 | --- | --- |
 | `@tasselli/sveltekit-presentation` | `/time`, `/locale`, `/presentation`, `/accessibility`, `/prefs`, `/client`, `/scope`; 0.4.0: `/realtime-client`; 0.6.0: `/presence-client`; 0.8.0: `/search-client` |
 | `@tasselli/sveltekit-bff` | the root entry (`createBff`), `/config`, `/config/node`, `/trace`, `/transport`, `/providers`, `/input`, `/hooks`, `/context`, `/context/file-store`, `/session`, `/csrf`, `/elevation`, `/ceremonies`, `/links`, `/testing`; 0.3.0: `/context/durable-object`, `/honeypot`; 0.4.0: `/realtime`, `/node-server`, `/notifications`, `/unsubscribe-worker`; 0.6.0: `/presence`; 0.8.0: `/webhooks`, `/search`; 0.10.0: `/context/development`, `/files`, `/workflows` |
 | `@tasselli/sveltekit-seo` | `/policy`, `/robots`; 0.2.0: `/head`, `/schema`, `/sitemap`, `/llms`, `/vitals`, `/Seo.svelte` |
-| `@tasselli/sveltekit-ui` (new in 0.2.0) | `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css`; 0.3.0: `/EmailConfirmationCode.svelte`, `/EmailCodeInput.svelte`, `/messages/it`, `/messages/it.json`; 0.4.0: `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/notifications`; 0.8.0: `/WebhookSubscriptions.svelte`, `/webhooks`, `/CommandPalette.svelte`, `/shortcuts`; 0.10.0: `/CopyValue.svelte`, `/SessionEndNotice.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/workflows`; after 0.10.0: `/Button.svelte`, `/ChangePassword.svelte` |
+| `@tasselli/sveltekit-ui` (new in 0.2.0) | `/Dialog.svelte`, `/ConfirmDialog.svelte`, `/Field.svelte`, `/DataTable.svelte`, `/Toast.svelte`, `/Select.svelte`, `/Notice.svelte`, `/StepUpDialog.svelte`, `/AuthFlow.svelte`, `/SecurityPanel.svelte`, `/AccessibilityPanel.svelte`, `/EmailConfirmation.svelte`, `/LinkPassword.svelte`, `/UiProvider.svelte`, `/context`, `/messages`, `/messages/en.json`, `/toast`, `/confirm`, `/focus`, `/ceremony`, `/passkeys`, `/stepup`, `/preferences`, `/link`, `/theme.css`; 0.3.0: `/EmailConfirmationCode.svelte`, `/EmailCodeInput.svelte`, `/messages/it`, `/messages/it.json`; 0.4.0: `/NotificationBell.svelte`, `/NotificationInbox.svelte`, `/NotificationPreferences.svelte`, `/notifications`; 0.8.0: `/WebhookSubscriptions.svelte`, `/webhooks`, `/CommandPalette.svelte`, `/shortcuts`; 0.10.0: `/CopyValue.svelte`, `/SessionEndNotice.svelte`, `/WorkflowEditor.svelte`, `/WorkflowActions.svelte`, `/workflows`; 0.11.0: `/Button.svelte`, `/ChangePassword.svelte` |
 | `@tasselli/sveltekit-tools` (dev dependency) | `requireMessages`, `checkCatalogs`, `checkCatalogDirectory`, `findUncataloguedText`, `hardenDevServer`, `acquireInstance`, the `tasselli-sveltekit-tools` CLI; 0.2.0: `/seo-checks`, `/seo-checks/playwright` |
 
 `@tasselli/sveltekit-ui` is complete in this release: the primitives, the ceremony screens (step-up dialog, sign-in flow, security and accessibility panels) and the notification screens (bell, inbox and settings).
 
-After 0.10.0, the code that needs neither SvelteKit nor Svelte is in four packages of its own: `@tasselli/bff`,
+From 0.11.0, the code that needs neither SvelteKit nor Svelte is in four packages of its own: `@tasselli/bff`,
 `@tasselli/presentation`, `@tasselli/seo` and `@tasselli/ui-core`. The SvelteKit packages bring them along, so a product on
 SvelteKit does not name them. They are for [an application without it](web-handler.md) and for authors of
 [a kit for another framework](kit-authors.md), and the README of each lists its subpaths.

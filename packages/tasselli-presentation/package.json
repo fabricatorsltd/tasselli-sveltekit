@@ -1,6 +1,6 @@
 {
   "name": "@tasselli/presentation",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Isomorphic time and locale formatting, request presentation resolution, accessibility preferences, device preference helpers and the browser client of the BFF, for products on Tasselli with any framework.",
   "license": "MPL-2.0",
   "homepage": "https://tassel.li/",
@@ -79,7 +79,7 @@
       "./search-client": "workers-safe"
     },
     "tasselli": {
-      "presentation": ">=0.32.0 <0.41.0"
+      "presentation": ">=0.32.0 <0.42.0"
     }
   },
   "scripts": {

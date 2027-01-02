@@ -69,7 +69,7 @@ tasselliErrorResponse('Orders.Locked', {
 
 `tasselliContract` lists the Tasselli header names and the Tasselli version the fixtures describe (0.29.0).
 The fixtures are written from the Tasselli documentation and serializer types, and the Kit's
-[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.32.0, 0.33.0, 0.34.0, 0.35.0, 0.36.0, 0.37.0, 0.38.0, 0.39.1 and 0.40.0.
+[contract test](#the-kits-contract-test) checks the same flows against a running Tasselli host, 0.32.0, 0.33.0, 0.34.0, 0.35.0, 0.36.0, 0.37.0, 0.38.0, 0.39.1, 0.40.0 and 0.41.0.
 
 ## Tasselli session answers
 
@@ -202,7 +202,7 @@ generated config with the token is deleted after the restore.
 `TASSELLI_VERSION` picks the Tasselli release the host references: 0.32.0 by default, the oldest line the Kit supports.
 0.33.0 runs the provider reauthentication cases as well (below), 0.34.0 builds the host with conditional access and
 action confirmation registered (below), 0.35.0 with document presence as well (below), 0.36.0 runs the account change
-cases on a host of their own as well (below), 0.37.0 the webhook and search cases as well (below), 0.38.0 the webhook control cases on a host of their own (below), 0.39.1 the device key approval cases and the cases of the access policy on every request, each on a host of their own (below), and 0.40.0 the test of a runtime provider, the return addresses of their own and the workflow cases (below). CI runs all nine. `TASSELLI_SOURCE` names a
+cases on a host of their own as well (below), 0.37.0 the webhook and search cases as well (below), 0.38.0 the webhook control cases on a host of their own (below), 0.39.1 the device key approval cases and the cases of the access policy on every request, each on a host of their own (below), 0.40.0 the test of a runtime provider, the return addresses of their own and the workflow cases (below), and 0.41.0 the removal of a notification and the push channel (below). CI runs all ten. `TASSELLI_SOURCE` names a
 local tasselli-dotnet checkout instead: the script exports `TASSELLI_SOURCE_REV` (`HEAD` by default) with
 `git archive`, packs it with `dotnet pack` as `0.32.0-local.<commit>` (`TASSELLI_SOURCE_VERSION` changes the
 `0.32.0`) into the folder `TASSELLI_FEED`, and restores the host from there. The checkout itself is never built in.
@@ -217,6 +217,7 @@ TASSELLI_VERSION=0.37.0 npm run test:contract
 TASSELLI_VERSION=0.38.0 npm run test:contract
 TASSELLI_VERSION=0.39.1 npm run test:contract
 TASSELLI_VERSION=0.40.0 npm run test:contract
+TASSELLI_VERSION=0.41.0 npm run test:contract
 TASSELLI_SOURCE=../tasselli-dotnet TASSELLI_SOURCE_VERSION=0.34.0 TASSELLI_SOURCE_REV=<commit> TASSELLI_FEED=/tmp/tasselli-feed npm run test:contract
 TASSELLI_FEED=/tmp/tasselli-feed TASSELLI_VERSION=0.34.0-local.<commit> npm run test:contract
 ```

@@ -539,7 +539,7 @@ export interface SecurityPanelProps {
   primaryProof?: boolean;
   /**
    * In a session opened with a recovery code, offer to replace the authenticator app the person lost. Left out, the state of
-   * the host decides, from the Tasselli release after 0.40.0. `true` is for an older host with
+   * the host decides, from Tasselli 0.41. `true` is for an older host with
    * `AllowRecoveryFactorReplacement`, whose state does not say it: any other host refuses at the first step. `false` never offers it.
    */
   recoveryReplacement?: boolean;
@@ -669,7 +669,7 @@ export interface NotificationInboxProps {
   /** The level of the inbox heading, 2 to 6. Default 2. */
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   /**
-   * Offer to remove each notification from the inbox for good. Only with the Tasselli release after 0.40.0 and the
+   * Offer to remove each notification from the inbox for good. Only with Tasselli 0.41 and the
    * `remove` route of the BFF mounted, which no answer says: elsewhere every removal is refused. Default false.
    */
   removable?: boolean;

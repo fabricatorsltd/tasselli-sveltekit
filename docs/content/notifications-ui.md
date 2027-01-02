@@ -138,7 +138,7 @@ again".
 With `removable` each item has a "Remove" button, which takes it out of the person's inbox for good, without a
 confirmation. It is off by default because nothing the browser reads says whether it can work. It needs all of these:
 
-- a host with the Tasselli release after 0.40.0;
+- a host with Tasselli 0.41;
 - `notifications.remove` mounted at `/api/notifications/[id]/remove` ([the routes](notifications.md#set-it-up));
 - `notificationRoutes()` in `createBff`, or a list of your own that has the new route.
 
@@ -157,7 +157,7 @@ The person's settings for one scope, saved one change at a time with `PUT` throu
 - a scope selector, shown when `GET /api/notifications/scopes` answers more than one scope;
 - a table of the types by channel: in the app on or off (a switch), by email right away, in the daily or weekly digest,
   or off (a select), and push on or off (a switch). The push column is there only when a type of the scope allows push, which
-  needs the Tasselli release after 0.40.0, and its cell is empty for a type that does not. A mandatory type shows its values as text with "Required, cannot be turned off." and no control;
+  needs Tasselli 0.41, and its cell is empty for a type that does not. A mandatory type shows its values as text with "Required, cannot be turned off." and no control;
 - the digest switch, the hour (0 to 23) and the weekday, with the person's time zone shown under the hour. Digest
   saves go one at a time, each with the whole setting; an edit made meanwhile is sent after, and a refused last save
   puts back the setting the server holds.

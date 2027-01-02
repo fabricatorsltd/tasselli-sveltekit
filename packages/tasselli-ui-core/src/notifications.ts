@@ -32,7 +32,7 @@ export interface NotificationTypePreference {
   type: string;
   category: string | null;
   mandatory: boolean;
-  /** `push` is there only for a type that allows it, from the Tasselli release after 0.40.0. */
+  /** `push` is there only for a type that allows it, from Tasselli 0.41. */
   channels: { inApp: NotificationSetting; mail: NotificationSetting; push?: 'on' | 'off' };
 }
 
@@ -169,7 +169,7 @@ export interface NotificationFeed {
   markRead(id: string): Promise<void>;
   /**
    * Takes one item out of the inbox for good, which counts as reading it. Throws the failure, after putting the item back
-   * in its place. Needs the Tasselli release after 0.40.0 and the `remove` route of the BFF.
+   * in its place. Needs Tasselli 0.41 and the `remove` route of the BFF.
    */
   remove(id: string): Promise<void>;
   /** Marks every item of the scope read. Throws the failure. */

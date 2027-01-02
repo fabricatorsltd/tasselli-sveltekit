@@ -49,7 +49,7 @@ export type NotificationChannel = 'inApp' | 'mail' | 'push';
 
 export interface NotificationPreferences {
   digest: { enabled: boolean; hour: number; weekday: number };
-  /** `push` is there only for a type that allows it, from the Tasselli release after 0.40.0. */
+  /** `push` is there only for a type that allows it, from Tasselli 0.41. */
   types: Array<{ type: string; category: string | null; mandatory: boolean; channels: { inApp: NotificationSetting; mail: NotificationSetting; push?: 'on' | 'off' } }>;
 }
 
@@ -96,8 +96,8 @@ export interface Notifications<E extends BffEvent = BffEvent> {
   /** POST, route parameter `id`: 204. */
   read: BffHandler<E>;
   /**
-   * POST, route parameter `id`: 204, the notification is out of the person's inbox for good. Needs the Tasselli release
-   * after 0.40.0. A BFF whose routes lack it answers 404 `Bff.RouteRejected` without a backend call.
+   * POST, route parameter `id`: 204, the notification is out of the person's inbox for good. Needs Tasselli
+   * 0.41. A BFF whose routes lack it answers 404 `Bff.RouteRejected` without a backend call.
    */
   remove: BffHandler<E>;
   /** POST: 204. */

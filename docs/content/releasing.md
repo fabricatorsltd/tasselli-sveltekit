@@ -108,18 +108,19 @@ settings themselves make the publish job wait for a reviewer.
 
 npm creates a trusted publisher only for a package that exists
 ([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)), and a new one expires unless a publish through it succeeds
-within 2 days ([trusted publishers](https://docs.npmjs.com/trusted-publishers)). A new package therefore starts with a
-prerelease that an owner of the scope publishes by hand, once the release `X.Y.Z` is ready to tag. For
-`@tasselli/presentation`, `@tasselli/seo`, `@tasselli/bff` and `@tasselli/ui-core`:
+within 2 days ([trusted publishers](https://docs.npmjs.com/trusted-publishers)). The site cannot create a package: its name
+comes from a first version that an owner of the scope puts in
+[staging](https://docs.npmjs.com/staged-publishing). npm then publishes an empty `0.0.0-stage` under that name, which is
+enough for the trusted publisher, and the staged content stays private. `@tasselli/presentation`, `@tasselli/seo`,
+`@tasselli/bff` and `@tasselli/ui-core` got their names this way.
 
-1. In a separate checkout of the release commit, set the version of the nine packages and their Kit dependencies to
-   `X.Y.Z-setup.0`, run `npm install --package-lock-only`, then the [preflight](#preflight) with `--tag vX.Y.Z-setup.0`.
-   Do not commit, push or tag this version.
-2. Publish the tarballs of the new packages alone, in publishing order and with 2FA:
-   `npm publish <tarball> --tag next --access public`.
-3. Add the trusted publisher of each new package, with the settings above.
+1. In a separate checkout, set the version of every package and of its Kit dependencies to `X.Y.Z-setup.0`, run
+   `npm install --package-lock-only`, then the [preflight](#preflight) with `--tag vX.Y.Z-setup.0`. Do not commit, push or tag
+   this version.
+2. Stage the tarballs of the new packages alone, with npm 11.15 or later and 2FA:
+   `npm stage publish <tarball> --tag next --access public`. The names appear once npm has validated them, after some minutes.
+3. On the day of the release, and not before, add the trusted publisher of each new package, with the settings above.
 4. Tag `vX.Y.Z` and let the workflow publish it within 2 days.
+5. Reject the staged versions. Never approve one.
 
-Never publish `X.Y.Z` itself by hand: the workflow stops at a version that npm holds with other bytes. Take the prerelease of
-the version you are about to tag and not of a later one: npm can point `latest` at the first version of a package, and a
-release below `latest` goes to `release-X.Y`.
+Never publish `X.Y.Z` itself by hand: the workflow stops at a version that npm holds with other bytes.

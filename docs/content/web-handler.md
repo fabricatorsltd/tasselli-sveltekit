@@ -5,7 +5,7 @@ An application built to static files, with React, Vue or no framework at all, ne
 checks, in the same order, as [the hooks of the SvelteKit package](hooks.md), and the browser calls it with the same client.
 A product on SvelteKit does not need it. For a kit on another framework, see [the guide for its authors](kit-authors.md).
 
-It is new after 0.10.0, and runs on Node and on Cloudflare Workers.
+It is new in 0.11.0, and runs on Node and on Cloudflare Workers.
 
 ## Make the handler
 

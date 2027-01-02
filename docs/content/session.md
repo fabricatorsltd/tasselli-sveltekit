@@ -2,7 +2,7 @@
 
 `@tasselli/sveltekit-bff/session` binds the browser to the backend, keeps its session, refreshes it,
 signs people in and out and reads the authentication state. `/csrf` proves writes, `/elevation` handles step-up.
-Each concern is a strategy; the Kit ships the Tasselli strategies, for Tasselli 0.32.0 to 0.40.x
+Each concern is a strategy; the Kit ships the Tasselli strategies, for Tasselli 0.32.0 to 0.41.x
 ([the ranges](runtimes.md)). All three subpaths are runtime-neutral; the Tasselli session strategy keeps cookies in
 the sealed context, so it needs a context store.
 
@@ -512,7 +512,7 @@ and one that is not a boolean is malformed.
 
 `features` is `{ actionConfirmation }`: true only when the host registered action confirmation and put its guard
 middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-product-write) may be sent before the
-person confirms. It must be a boolean, and an absent one reads as false. A host of the Tasselli release after 0.40.0
+person confirms. It must be a boolean, and an absent one reads as false. A host of Tasselli 0.41
 that keeps idempotency keys adds `idempotencyKey: true`, so a page can ask before it relies on [a key of its
 own](ceremonies.md#a-key-the-page-chooses); it speaks of the host, and an endpoint the host does not mark still ignores
 the key. `features` is absent on a host with neither, and any other member of it is dropped. A `features` that is not an

@@ -6,7 +6,7 @@ server steps run, its own components and a binding to its reactive values. The c
 
 A product whose pages are static files needs no kit on the server: [the web handler](web-handler.md) is enough.
 
-It is new after 0.10.0. All packages share one version: pin it exactly. Before 1.0 a minor release may break.
+It is new in 0.11.0. All packages share one version: pin it exactly. Before 1.0 a minor release may break.
 
 ## The packages
 

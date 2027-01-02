@@ -5,7 +5,7 @@
 `AccessibilityPanel`. They carry no product concept, no brand and no copy of their own, as the [primitives](ui.md)
 do: the theme is the same `--kit-*` table, the text is the reserved `kit` catalog namespace, and icons and error
 messages come from the product's `UiProvider`. They are written against the presentation client of
-`@tasselli/sveltekit-presentation/client` and Tasselli 0.32.0 to 0.40.x ([the ranges](runtimes.md)).
+`@tasselli/sveltekit-presentation/client` and Tasselli 0.32.0 to 0.41.x ([the ranges](runtimes.md)).
 
 ## Give the components a client
 
@@ -631,7 +631,7 @@ and ends every other session of the person, and this session stays. New recovery
 person can now prove with the new app.
 
 - The host allows it with `AllowRecoverySessions` and `AllowRecoveryFactorReplacement`, for every person or for the subjects you
-  choose: read there what it means for the strength of a recovery code. From the Tasselli release after 0.40.0 the state says so
+  choose: read there what it means for the strength of a recovery code. From Tasselli 0.41 the state says so
   (`mfa.recoveryReplacement`), and the panel needs nothing else. On an older host set `recoveryReplacement`, only where the option
   is on. `recoveryReplacement={false}` never offers it.
 - The host refuses when the option is off, and when the recovery sign-in is older than its `StepUpMaximumAge`. Both read

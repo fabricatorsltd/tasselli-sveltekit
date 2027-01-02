@@ -3,17 +3,26 @@
 All Kit packages share one version. Before 1.0 a minor release may break and a patch release never does; every
 breaking minor release carries a migration note.
 
-## Unreleased
+## 0.11.0 (2027-01-02)
 
-**Migration:** from 0.10.0 there are two things to check, the second in TypeScript only. The host of `Toast` is now `role="region"` with the name "Messages", so a
+Works with Tasselli 0.41, and still with every release from 0.32.0. The code that needs neither SvelteKit nor Svelte is now in
+four packages of its own, and an application without SvelteKit can serve the BFF. New screens change a password and replace a
+lost authenticator app, and a person can remove a notification. What needs Tasselli 0.41 says so in its entry; with an older
+host nothing else changes.
+
+**Migration:** from 0.10.0 there are three things to check, the second in TypeScript only. The host of `Toast` is now `role="region"` with the name "Messages", so a
 test or a style that finds it by role `group` or by the name "Notifications" has to change. `NotificationChannel` gains
 `push`, and `Notifications` and `NotificationFeed` gain `remove`: handle the channel where your code switches over that type,
-and add the method to a stand-in of your own. From 0.9 or earlier, never let an older instance run
+and add the method to a stand-in of your own. A catalog of your own in another language needs the new keys, or those texts
+stay in English: `kit.toast.region`, `kit.error.too_many_attempts_wait`, `kit.auth.reset_text_email`, and the new ones under
+`kit.email_code.*`, `kit.security.*`, `kit.change_password.*` and `kit.notifications.*`. From 0.9 or earlier, never let an older instance run
 beside this version: it cannot open a context this version wrote, takes the browser for a new visitor, and that person signs in
 again. Stop every older instance first, or update all of them to 0.10.0 and then to this version.
 
 ### Changes
 
+- Works with Tasselli 0.41: every range of `fabricators.tasselli` ends before 0.42.0. CI runs the contract test against 0.41.0
+  too.
 - `@tasselli/sveltekit-bff`: stored contexts are sealed under a subkey of `STATE_KEY` for records alone. A context sealed
   before still opens, and moves to the subkey with its next write. A rollback to 0.10.0 keeps the sessions; one to an earlier
   version does not.
@@ -38,20 +47,20 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
 - `@tasselli/sveltekit-ui`: `/ChangePassword.svelte`, the form of a signed-in person who changes the password, a forced change
   included. It asks for a second factor where the host wants one. See [the form](docs/content/ceremonies-ui.md#changepassword).
 - `@tasselli/sveltekit-ui`: `SecurityPanel` lets a person who signed in with a recovery code replace a lost authenticator app, on a
-  host with `AllowRecoveryFactorReplacement`. The state says so from the Tasselli release after 0.40.0 (`mfa.recoveryReplacement`);
+  host with `AllowRecoveryFactorReplacement`. The state says so from Tasselli 0.41 (`mfa.recoveryReplacement`);
   for an older host set `recoveryReplacement`, and `false` never offers it. See
   [the panel](docs/content/ceremonies-ui.md#replace-a-lost-authenticator-app).
-- `@tasselli/bff`: the checked state has `features.idempotencyKey: true` on a host that keeps idempotency keys, from the
-  Tasselli release after 0.40.0, so a page can ask before it relies on one. See [the state](docs/content/session.md).
+- `@tasselli/bff`: the checked state has `features.idempotencyKey: true` on a host that keeps idempotency keys, from
+  Tasselli 0.41, so a page can ask before it relies on one. See [the state](docs/content/session.md).
 - `@tasselli/sveltekit-ui`: a lockout longer than a minute says how long it lasts (`kit.error.too_many_attempts_wait`), in every
   screen. A product with its own `kit.error.too_many_attempts` keeps it.
 - `@tasselli/bff`: `createNotifications` has `remove` (`POST /notifications/{id}/remove`), which takes one notification out of
-  the person's inbox, and the preferences know the channel `push`. Both need the Tasselli release after 0.40.0; with an
+  the person's inbox, and the preferences know the channel `push`. Both need Tasselli 0.41; with an
   older host nothing else changes. Mount the route to use it. A product that lists its own upstream routes instead of
   `notificationRoutes()` still starts, and `remove` answers 404 until the list has the new one. See
   [the routes](docs/content/notifications.md#routes).
 - `@tasselli/sveltekit-ui`: `NotificationInbox` and `NotificationBell` take `removable`, which offers to remove each
-  notification, and the feed has `remove(id)`. Off by default, since it needs the Tasselli release after 0.40.0 and the new
+  notification, and the feed has `remove(id)`. Off by default, since it needs Tasselli 0.41 and the new
   route. See [the button](docs/content/notifications-ui.md#remove-a-notification).
 - `@tasselli/sveltekit-ui`: `NotificationPreferences` has a push column when a type of the scope allows push. The names,
   the button and the reason of a refused removal come from new keys `kit.notifications.*` of both catalogs; a product with a

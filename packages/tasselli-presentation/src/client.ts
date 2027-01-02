@@ -233,7 +233,7 @@ export interface AuthIdentity<P = unknown> {
   };
   degradedRecovery: boolean;
   factors: { password: boolean; totp: boolean; passkeys: number; recoveryCodes: boolean };
-  /** `factorElsewhere` (Tasselli 0.35): present, and true, only when the one factor is a device key of another client, a native app; nothing can be enrolled here. `recoveryReplacement` (the Tasselli release after 0.40.0): present, and true, only in a session opened with a recovery code that may replace a lost factor. */
+  /** `factorElsewhere` (Tasselli 0.35): present, and true, only when the one factor is a device key of another client, a native app; nothing can be enrolled here. `recoveryReplacement` (Tasselli 0.41): present, and true, only in a session opened with a recovery code that may replace a lost factor. */
   mfa: { required: boolean; setupRequired: boolean; enforceFrom: string | null; allowedFactors: string[]; factorElsewhere?: true; recoveryReplacement?: true };
   password?: { changeRequired: boolean; policy: { minimumLength: number; maximumLength: number; minimumCharacterClasses: number } };
   loginMethods: string[];
@@ -251,7 +251,7 @@ export interface AuthIdentity<P = unknown> {
   };
   /**
    * What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person
-   * confirms; `idempotencyKey` (the Tasselli release after 0.40.0) is there when the host keeps idempotency keys.
+   * confirms; `idempotencyKey` (Tasselli 0.41) is there when the host keeps idempotency keys.
    */
   features?: { actionConfirmation: boolean; idempotencyKey?: true };
   /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */

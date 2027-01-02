@@ -4,10 +4,10 @@
 product declares it public. Private responses carry `X-Robots-Tag: noindex, nofollow` and HTML pages the matching
 meta tag; `robots.txt` disallows only the API. A product with public pages adds a locale prefix, translated slugs,
 head metadata, structured data, a sitemap and `llms.txt` ([public pages](public-pages.md)) and checks all of it on a
-built app ([SEO checks](seo-checks.md)). The package is isomorphic, Workers-safe and depends on no other Kit package.
+built app ([SEO checks](seo-checks.md)). The package is isomorphic, Workers-safe and of the Kit it depends only on `@tasselli/seo`.
 
 ```sh
-npm install --save-exact @tasselli/sveltekit-seo@0.10.0
+npm install --save-exact @tasselli/sveltekit-seo@0.11.0
 ```
 
 ## Declare the policy: `/policy`
