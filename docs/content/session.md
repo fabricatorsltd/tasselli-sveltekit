@@ -511,9 +511,12 @@ the browser, and the person finishes in that app. The host writes the member onl
 and one that is not a boolean is malformed.
 
 `features` is `{ actionConfirmation }`: true only when the host registered action confirmation and put its guard
-middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-product-write) may be sent before the person
-confirms. Only that flag is read, and it must be a boolean (an absent one reads as false); the member is absent on a host
-without the feature, and any other member of it is dropped. A `features` that is not an object is malformed.
+middleware in the pipeline, so a [confirmable write](ceremonies.md#confirm-a-product-write) may be sent before the
+person confirms. It must be a boolean, and an absent one reads as false. A host of the Tasselli release after 0.40.0
+that keeps idempotency keys adds `idempotencyKey: true`, so a page can ask before it relies on [a key of its
+own](ceremonies.md#a-key-the-page-chooses); it speaks of the host, and an endpoint the host does not mark still ignores
+the key. `features` is absent on a host with neither, and any other member of it is dropped. A `features` that is not an
+object is malformed.
 
 `accountChange` is `{ mode, removalLevel, maximumAgeSeconds }`, written by a Tasselli 0.36 host only when the
 subject's account change mode is `FreshFactor` (RFC 0010): `mode` is `freshFactor`, `removalLevel` is `matchRemoved` or

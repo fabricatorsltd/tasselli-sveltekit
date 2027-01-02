@@ -596,7 +596,7 @@ await client.operation('/orders/add', { item, key }); // after a 503 or no answe
   backend keys its answers by. A new sign-in, another tab or another browser of the same person derives the same one. A
   backend that needs the page's own value takes it as an ordinary field too.
 - After a 5xx or a lost answer the same body and key go upstream again, under any request id, instead of 409
-  `Bff.OutcomeUnknown`. After a success they are answered from the receipt.
+  `Bff.OutcomeUnknown`. After a success they are answered from the receipt, a 202 included, also when the backend frees the key.
 - When the application runs in more than one process, a write that ran can answer 409 `Bff.ContextConflict`: another call
   of the browser stored the context first. Send it again with the same key.
 - After a change of binding a repeat is 409 `Bff.BindingChanged` until the receipt lapses. Keep the key, and send it again

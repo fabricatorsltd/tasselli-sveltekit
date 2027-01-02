@@ -41,6 +41,8 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
   host with `AllowRecoveryFactorReplacement`. The state says so from the Tasselli release after 0.40.0 (`mfa.recoveryReplacement`);
   for an older host set `recoveryReplacement`, and `false` never offers it. See
   [the panel](docs/content/ceremonies-ui.md#replace-a-lost-authenticator-app).
+- `@tasselli/bff`: the checked state has `features.idempotencyKey: true` on a host that keeps idempotency keys, from the
+  Tasselli release after 0.40.0, so a page can ask before it relies on one. See [the state](docs/content/session.md).
 - `@tasselli/sveltekit-ui`: a lockout longer than a minute says how long it lasts (`kit.error.too_many_attempts_wait`), in every
   screen. A product with its own `kit.error.too_many_attempts` keeps it.
 - `@tasselli/bff`: `createNotifications` has `remove` (`POST /notifications/{id}/remove`), which takes one notification out of
@@ -57,6 +59,8 @@ again. Stop every older instance first, or update all of them to 0.10.0 and then
 
 ### Fixes
 
+- `@tasselli/bff`: a 409 `Idempotency.InProgress` of the backend keeps its `Retry-After`, so the page knows when to send the
+  same request again. Before, the wait was dropped.
 - `@tasselli/sveltekit-ui`: a `ConfirmDialog` with `confirmable` that the page closes while the person verifies sends nothing
   more, and what arrives late from a closed opening no longer changes the dialog opened again. Once it says that the action
   cannot be confirmed, Enter in the phrase field runs nothing.

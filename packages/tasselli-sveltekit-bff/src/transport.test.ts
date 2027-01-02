@@ -745,6 +745,20 @@ test('a 401 lockout reads Retry-After exactly as a 429 does', async () => {
   assert.deepEqual(seen, [[30, false], [undefined, true], [undefined, true], [300, true], [undefined, true]], 'zero, negative and dates are dropped; beyond a day only the capped wait stays');
 });
 
+test('a 409 for an idempotency key whose first request still runs keeps its Retry-After, and no other 409 does', async () => {
+  const conflict = (code: string, status = 409) => tasselliErrorResponse(code, { status, headers: { 'retry-after': '5' } });
+  const { transport, event } = setup([conflict('Idempotency.InProgress'), conflict('Idempotency.ResponseNotRecorded'), conflict('Authentication.Conflict'), conflict('Idempotency.InProgress', 422)]);
+  const error = await rejected(transport.upstream(event, '/orders/0123abcd'));
+  assert.deepEqual([error.code, error.status, error.retryAfterSeconds, error.retryAt === undefined], ['Idempotency.InProgress', 409, 5, false]);
+  const response = errorResponse(error, event);
+  assert.strictEqual(response.headers.get('retry-after'), '5');
+  assert.strictEqual((await response.json()).retryAfterSeconds, 5);
+  for (const label of ['not recorded', 'a product conflict', 'another status']) {
+    const other = await rejected(transport.upstream(event, '/orders/0123abcd'));
+    assert.deepEqual([other.retryAfterSeconds, other.retryAt], [undefined, undefined], label);
+  }
+});
+
 test('any other 401, and a lockout code on a status other than 401, 429 or 503, drops Retry-After', async () => {
   const header = { 'content-type': 'application/json', 'retry-after': '30' };
   const answers = [

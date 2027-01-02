@@ -249,8 +249,11 @@ export interface AuthIdentity<P = unknown> {
     /** The relaxations a login from this address would get now; empty when none applies. */
     relaxations?: string[];
   };
-  /** What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person confirms. */
-  features?: { actionConfirmation: boolean };
+  /**
+   * What this host can do (Tasselli 0.34): `actionConfirmation` is true when a confirmable write may be sent before the person
+   * confirms; `idempotencyKey` (the Tasselli release after 0.40.0) is there when the host keeps idempotency keys.
+   */
+  features?: { actionConfirmation: boolean; idempotencyKey?: true };
   /** The account change rule (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: each password or factor change needs a step-up begun for it. */
   accountChange?: { mode: 'freshFactor'; removalLevel: 'matchRemoved' | 'multiFactor'; maximumAgeSeconds: number };
   /** The host's clock when it read this state (Tasselli 0.40); absent on an older host. */

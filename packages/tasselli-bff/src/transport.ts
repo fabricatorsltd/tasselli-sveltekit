@@ -741,8 +741,13 @@ export function createTransport<E extends BffEvent = BffEvent>(options: Transpor
           (response.status === 429 ? 'Backend.RateLimited' : 'Backend.RequestFailed');
         const traceId = backendTraceId ?? (isTraceId(body.traceId) ? body.traceId : undefined);
         if (traceId && locals?.trace) locals.trace.backendTraceId = traceId;
-        // A 401 carries a wait only as the authentication lockout of the backend, never as an ordinary refusal.
-        const limited = response.status === 429 || response.status === 503 || (response.status === 401 && code === 'Authentication.AttemptsExceeded');
+        // A 401 carries a wait only as the authentication lockout of the backend, never as an ordinary refusal, and a 409
+        // only while the first request with the same idempotency key runs: the one conflict that the same request settles.
+        const limited =
+          response.status === 429 ||
+          response.status === 503 ||
+          (response.status === 401 && code === 'Authentication.AttemptsExceeded') ||
+          (response.status === 409 && code === 'Idempotency.InProgress');
         const wait = limited ? retryAfter(response) : undefined;
         const deadline = limited ? retryDeadline(response) : undefined;
         const userId = route.errorUserId && typeof body.userId === 'string' && canonicalGuid.test(body.userId) ? body.userId : undefined;

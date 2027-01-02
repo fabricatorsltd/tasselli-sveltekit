@@ -444,9 +444,11 @@ export interface AuthenticationState<P = unknown> {
   /**
    * What this host can do beyond the base contract (Tasselli 0.34): `actionConfirmation` is true only when the host
    * registered action confirmation and its guard middleware, so a confirmable write may be sent before the person
-   * confirms. Absent on an older host, or one without it. Any other member is dropped.
+   * confirms. `idempotencyKey` (the Tasselli release after 0.40.0) is present only when the host keeps idempotency keys, so
+   * its marked endpoints answer a repeat with the first outcome; an endpoint it does not mark ignores the key. Absent on an
+   * older host, or one with neither. Any other member is dropped.
    */
-  features?: { actionConfirmation: boolean };
+  features?: { actionConfirmation: boolean; idempotencyKey?: true };
   /**
    * The account change rule of this subject (Tasselli 0.36, RFC 0010), present only in `FreshFactor` mode: a password
    * change, a factor enrollment, a factor removal and new recovery codes each need a step-up begun with
@@ -622,7 +624,10 @@ function parseRememberedFactor(value: unknown): NonNullable<NonNullable<Authenti
 // reads must be a boolean.
 function parseFeatures(value: unknown): NonNullable<AuthenticationState['features']> {
   const features = object(value);
-  return { actionConfirmation: features.actionConfirmation === undefined ? false : flag(features.actionConfirmation) };
+  return {
+    actionConfirmation: features.actionConfirmation === undefined ? false : flag(features.actionConfirmation),
+    ...(features.idempotencyKey !== undefined && flag(features.idempotencyKey) ? { idempotencyKey: true as const } : {}),
+  };
 }
 
 // The accountChange member of Tasselli 0.36 (RFC 0010), written only in FreshFactor mode: a null member, another mode,

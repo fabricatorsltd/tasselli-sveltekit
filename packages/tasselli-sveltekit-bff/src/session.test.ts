@@ -1555,6 +1555,10 @@ test('the features member of Tasselli 0.34 parses its action confirmation flag a
   const other = parseAuthenticationState(withState((state) => (state.features = { actionConfirmation: true, somethingNew: true })));
   assert.deepEqual(other.features, { actionConfirmation: true });
   assert.deepEqual(parseAuthenticationState(withState((state) => (state.features = {}))).features, { actionConfirmation: false });
+  // Written only when true; a false one is dropped.
+  const keys = (idempotencyKey: unknown) => parseAuthenticationState(withState((state) => (state.features = { actionConfirmation: false, idempotencyKey }))).features;
+  assert.deepEqual(keys(true), { actionConfirmation: false, idempotencyKey: true });
+  assert.deepEqual(keys(false), { actionConfirmation: false });
 });
 
 test('a malformed features member is refused as a redacted 502', () => {
@@ -1565,6 +1569,7 @@ test('a malformed features member is refused as a redacted 502', () => {
     ['the flag as text', withState((state) => (state.features = { actionConfirmation: 'true' }))],
     ['the flag as a number', withState((state) => (state.features = { actionConfirmation: 1 }))],
     ['a null flag', withState((state) => (state.features = { actionConfirmation: null }))],
+    ['the idempotency flag as text', withState((state) => (state.features = { actionConfirmation: true, idempotencyKey: 'true' }))],
   ];
   for (const [label, value] of refused) {
     let error: unknown;
