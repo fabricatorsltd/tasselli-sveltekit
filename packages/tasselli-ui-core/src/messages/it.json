@@ -28,6 +28,7 @@
   "kit.notice.warning": "Attenzione",
   "kit.notice.error": "Errore",
   "kit.notice.code_label": "Codice di errore",
+  "kit.notice.details": "Dettagli tecnici",
   "kit.notice.copy": "Copia",
   "kit.notice.copy_label": "Copia il codice di errore {code}",
   "kit.notice.copied": "Copiato",

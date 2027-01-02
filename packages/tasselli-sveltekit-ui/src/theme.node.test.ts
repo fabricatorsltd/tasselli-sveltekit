@@ -63,6 +63,18 @@ describe('theme.css', () => {
     for (const name of Object.keys(light)) expect([...used].concat(['--kit-font-mono']), `${name} is never read`).toContain(name);
   });
 
+  it('gives a dialog the common corners and a notice the color of its text while their own properties are unset', async () => {
+    for (const [name, file, use] of [
+      ['--kit-dialog-radius', 'Dialog.svelte', 'border-radius: var(--kit-dialog-radius, var(--kit-radius));'],
+      ['--kit-notice-border-color', 'Notice.svelte', 'border: var(--kit-border-width) solid var(--kit-notice-border-color, currentColor);'],
+    ] as const) {
+      expect(light[name]).toBe('initial');
+      const source = await readFile(join(root, 'src', file), 'utf8');
+      expect(source.split(`var(${name}`), file).toHaveLength(2);
+      expect(source).toContain(use);
+    }
+  });
+
   it('colors links with their own property, and with the accent in force where they are while it is unset', async () => {
     expect(light['--kit-color-link']).toBe('initial');
     expect(Object.keys(darkMedia)).not.toContain('--kit-color-link');

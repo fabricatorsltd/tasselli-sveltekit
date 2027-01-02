@@ -98,6 +98,11 @@ export interface UiConfig<Icon = unknown> {
   formatInstant?: InstantFormatter;
   /** Where the BFF mounts its API, for the reads (`GET <apiBase>/factors`). Default `/api`. */
   apiBase?: string;
+  /**
+   * How a failure shows its error code (the trace id of the request): `shown`, the default, or `closed`, in a row that the
+   * person opens (`kit.notice.details`). It covers `Notice` and the ceremony components.
+   */
+  errorCode?: 'shown' | 'closed';
 }
 
 export interface UiContext<Icon = unknown> {
@@ -112,6 +117,7 @@ export interface UiContext<Icon = unknown> {
   readonly toaster: Toaster | undefined;
   readonly client: CeremonyClient | undefined;
   readonly apiBase: string;
+  readonly errorCode: 'shown' | 'closed';
   readonly qr: QrRenderer | undefined;
   readonly formatInstant: InstantFormatter | undefined;
   /**
@@ -168,6 +174,9 @@ export function resolveUiContext<Icon>(read: () => UiConfig<Icon>, parent: UiCon
     },
     get apiBase() {
       return own('apiBase') ?? parent?.apiBase ?? '/api';
+    },
+    get errorCode() {
+      return own('errorCode') ?? parent?.errorCode ?? 'shown';
     },
     registerStepUp(handler) {
       if (shared) return () => {};

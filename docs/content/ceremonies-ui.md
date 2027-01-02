@@ -872,7 +872,7 @@ the `/api` calls: that is where a stacked step-up dialog and a sign-in are prove
 
 The text of a failure comes from the product's `errorMessage` first, then from the Kit's words for the codes the
 ceremonies produce (`kit.error.*`), then from `kit.error.generic`. The server's message is never shown; a `traceId` is
-shown as the copyable reference. A browser's WebAuthn refusal (`DOMException`) has its own messages (`kit.passkey.*`).
+shown as the copyable reference, in a closed row when the provider has [`errorCode="closed"`](ui.md#set-up-once). A browser's WebAuthn refusal (`DOMException`) has its own messages (`kit.passkey.*`).
 
 ## Catalog keys
 

@@ -4,7 +4,8 @@
   import Button from './Button.svelte';
 
   // The error code (the request's trace id) with a copy button. When the clipboard is refused the code is selected,
-  // so it can be copied by hand. The outcome is announced politely.
+  // so it can be copied by hand. The outcome is announced politely. A provider with `errorCode="closed"` keeps all of it
+  // in a closed row.
   let { code }: { code: string } = $props();
 
   const ui = getUiContext();
@@ -33,14 +34,42 @@
   }
 </script>
 
-<span class="kit-code">
-  <span class="kit-code__label">{ui.t('kit.notice.code_label')}</span>
-  <code bind:this={element} class="kit-code__id">{code}</code>
-  <Button small aria-label={ui.t('kit.notice.copy_label', { code })} onclick={copy}>{ui.t('kit.notice.copy')}</Button>
-  <span class="kit-code__feedback" role="status">{outcome === 'copied' ? ui.t('kit.notice.copied') : outcome === 'failed' ? ui.t('kit.notice.copy_failed') : ''}</span>
-</span>
+{#snippet shown()}
+  <span class="kit-code">
+    <span class="kit-code__label">{ui.t('kit.notice.code_label')}</span>
+    <code bind:this={element} class="kit-code__id">{code}</code>
+    <Button small aria-label={ui.t('kit.notice.copy_label', { code })} onclick={copy}>{ui.t('kit.notice.copy')}</Button>
+    <span class="kit-code__feedback" role="status">{outcome === 'copied' ? ui.t('kit.notice.copied') : outcome === 'failed' ? ui.t('kit.notice.copy_failed') : ''}</span>
+  </span>
+{/snippet}
+
+{#if ui.errorCode === 'closed'}
+  <details class="kit-code-details">
+    <summary class="kit-code-details__summary">{ui.t('kit.notice.details')}</summary>
+    {@render shown()}
+  </details>
+{:else}
+  {@render shown()}
+{/if}
 
 <style>
+  .kit-code-details {
+    font-size: var(--kit-font-size-small);
+  }
+  .kit-code-details__summary {
+    width: fit-content;
+    padding-block: var(--kit-space-1);
+    cursor: pointer;
+  }
+  @media (pointer: coarse) {
+    .kit-code-details__summary {
+      padding-block: var(--kit-space-3);
+    }
+  }
+  .kit-code-details__summary:focus-visible {
+    outline: var(--kit-focus-width) solid var(--kit-color-focus);
+    outline-offset: var(--kit-focus-offset);
+  }
   .kit-code {
     display: inline-flex;
     flex-wrap: wrap;

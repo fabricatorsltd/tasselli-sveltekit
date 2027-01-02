@@ -162,7 +162,9 @@ describe('SecurityPanel: the product draws parts', () => {
     }));
     mount({ state: withFactors(), factors: factorList, panel: { factorRow: row as never } });
     await waitFor(() => expect(screen.getAllByTestId('row').map((element) => element.textContent)).toEqual(['f-1|Phone|Authenticator app', 'f-2|Passkey|Passkey']));
-    expect(screen.getByRole('button', { name: 'Remove \u2068Phone\u2069' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove \u2068Phone\u2069' }).classList.contains('kit-button--danger')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Sign out everywhere' }).classList.contains('kit-button--danger')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Sign out other sessions' }).classList.contains('kit-button--neutral')).toBe(true);
   });
 
   it('draws the add actions with what can be added now', async () => {

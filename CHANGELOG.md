@@ -6,9 +6,11 @@ breaking minor release carries a migration note.
 ## Unreleased
 
 - `@tasselli/sveltekit-ui`: `ConfirmDialog` takes `triggerTone` for its default trigger button, which stays neutral without it.
-- `SecurityPanel` shows the buttons that remove a factor and end every session in the danger tone.
+- `SecurityPanel` now shows the buttons that remove a factor and end every session in the danger tone. They were neutral.
 - `DataTable` takes `rowProps`, which marks a row with a class, `aria-current` and `data-` attributes.
 - `Icon` is a component of its own, `@tasselli/sveltekit-ui/Icon.svelte`.
+- `UiProvider` takes `errorCode="closed"`, which keeps the error code of `Notice` and of the ceremony screens in a closed row.
+  Its name is the new catalog key `kit.notice.details`: add it to a catalog of your own in another language.
 - New variables of the theme: `--kit-control-height-small`, for the small buttons and selects and the close buttons,
   `--kit-dialog-radius` and `--kit-notice-border-color`. Without them nothing looks different.
 

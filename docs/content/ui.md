@@ -57,6 +57,7 @@ as Svelte source in `dist`, so a product's Vite compiles them.
 | `client`, `apiBase` | The BFF client of the [ceremony screens](ceremonies-ui.md#give-the-components-a-client) (a `CeremonyClient`: the presentation client satisfies it), and where the BFF mounts its API (default `/api`), for the reads. |
 | `qr` | `(uri) => string \| Promise<string>`: draws the QR code of an authenticator enrollment, and of an [approval in the app](ceremonies-ui.md#approval-in-the-app), as a `data:image/...` URL; see [SecurityPanel](ceremonies-ui.md#securitypanel). |
 | `formatInstant` | `(instant) => string`: formats the instants the components show (the session list of `SecurityPanel`), for example `formatInstant` of `@tasselli/sveltekit-presentation/time` for the request's locale and zone. Without one: the browser's `Intl` in the document language. |
+| `errorCode` | `shown` (default) or `closed`: whether a failure shows its error code at once, or in a closed row named `kit.notice.details` that the person opens. It covers `Notice` and every ceremony screen. |
 
 A provider inside another one overrides only what it sets. Without any provider the components use the English
 defaults, no custom icons and no toaster. `getUiContext()` (from `/context`) is for component initialization only, as
@@ -108,6 +109,7 @@ Italian page, or copy the file into the product's catalog as its `it` locale:
 | `kit.select.placeholder` | Select an option | `Select` with `placeholder` |
 | `kit.notice.info`, `.success`, `.warning`, `.error` | Information, Success, Warning, Error | `Notice` (the kind, for assistive technology) |
 | `kit.notice.code_label` | Error code | `Notice` error code |
+| `kit.notice.details` | Technical details | The closed row of an error code, with `errorCode="closed"` |
 | `kit.notice.copy` | Copy | `Notice` error code |
 | `kit.notice.copy_label` | Copy error code {code} | `Notice` copy button name |
 | `kit.notice.copied` | Copied | `Notice` |
@@ -210,9 +212,9 @@ on its fill reach 4.5:1, and control borders and the focus ring reach 3:1, in li
 | `--kit-space-4` | `1rem` | same | Large gap |
 | `--kit-space-5` | `1.5rem` | same | Dialog padding |
 | `--kit-radius` | `0.5rem` | same | Dialogs, controls, notices |
+| `--kit-radius-small` | `0.25rem` | same | Hint bubble |
 | `--kit-dialog-radius` | `initial` | same | Corners of a dialog; unset, they take `--kit-radius` |
 | `--kit-notice-border-color` | `initial` | same | Border of a notice, of every kind; unset, it takes the color of the text |
-| `--kit-radius-small` | `0.25rem` | same | Hint bubble |
 | `--kit-border-width` | `1px` | same | Control and notice borders (2px under more contrast) |
 | `--kit-focus-width` | `2px` | same | Focus ring width (3px under more contrast) |
 | `--kit-focus-offset` | `2px` | same | Focus ring offset |
@@ -555,7 +557,8 @@ The message of an error is `role="alert"`, of the other kinds `role="status"`. T
 region, so they are not read with the message. The kind is also written for assistive technology
 (`kit.notice.*`) and drawn as a glyph, so it never rests on color. `code` (or the `traceId` of `error`) shows the
 error code with a copy button; when the clipboard is refused the code is selected and the message says to copy it by
-hand.
+hand. To keep codes out of sight, give `UiProvider` `errorCode="closed"`: the code and its button wait in a closed row, and
+support can still ask for them.
 
 Announcements: an `alert` that is inserted with its text is generally announced. A `status` that is inserted together
 with its text is often not: only a live region that is already in the page, whose text then changes, is dependable.
