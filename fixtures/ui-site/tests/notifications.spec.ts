@@ -157,10 +157,21 @@ test('with push the settings stay a table on a narrow screen, with room for the 
   await expect(table.getByRole('row').nth(3).getByRole('cell')).toHaveText(['On', 'Off', 'On']);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  const mail = (await table.getByRole('combobox', { name: 'app.comment by email' }).boundingBox())!;
+  // Fonts differ between systems. Arial, or a font with its widths, is on each of them.
+  await page.addStyleTag({ content: ':root, :root * { --kit-font-family: Arial, "Liberation Sans", sans-serif !important; }' });
+  const choice = table.getByRole('combobox', { name: 'app.comment by email' });
+  const mail = (await choice.boundingBox())!;
+  // What the longest choice needs.
+  const needed = await choice.evaluate((select) => {
+    const copy = select.cloneNode(true) as HTMLElement;
+    copy.style.cssText = 'position: absolute; inline-size: max-content; min-inline-size: 0; max-inline-size: none';
+    select.after(copy);
+    const { width } = copy.getBoundingClientRect();
+    copy.remove();
+    return width;
+  });
   const push = table.getByRole('switch', { name: 'app.comment by push' });
-  // The longest English choice needs 138 pixels.
-  expect(mail.width).toBeGreaterThanOrEqual(138);
+  expect(mail.width).toBeGreaterThanOrEqual(Math.floor(needed));
   expect(mail.x + mail.width).toBeLessThanOrEqual((await push.boundingBox())!.x);
   await push.press('Space');
   await expect.poll(() => seen.filter((call) => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/notifications/preferences/app.comment', body: { channel: 'push', setting: 'off' } }]);
